@@ -4,6 +4,11 @@ NestJS API server for body-lab: account-scoped diet/body research data storage, 
 
 > 이 파일이 본 레포의 canonical 가이드입니다. `AGENTS.md` 는 Codex CLI 호환용 stub 입니다.
 
+- **Lifecycle**: DEPLOY
+- **Status**: active
+- **Port**: 3020
+- **Auth**: serviceKey `body-lab` — audience `service:body-lab`, confidential OIDC client `body-lab-api`
+
 ## 워크스페이스 대원칙 (canonical)
 이 레포는 `../CLAUDE.md` 의 **DEVELOPMENT PRINCIPLES** 섹션을 따른다. 핵심 재진술:
 
@@ -34,7 +39,11 @@ NestJS API server for body-lab: account-scoped diet/body research data storage, 
 - Realtime: shared Redis, designed for account-scoped sync notifications and future shared use by other services
 - Auth: `AUTH_VIA_AUTH_API_NEST`; this API is the body-lab auth BFF/session boundary
 - Infra dependencies: PostgreSQL, Redis, and auth-api-nest can be provided by root infra compose for local/dev or by separately managed deployment infrastructure
-- Permission model: any non-`visitor` body-lab permission can use the service; `visitor` means no access
+- Permission model (원칙 4 baseline 포함):
+  - `visitor` — baseline 기본 권한, no access. `AUTH_DENIED_PERMISSIONS` 기본값이 `visitor` 이며 (`src/config/app-config.ts`), `AuthService.validatePayload` 가 permission 없음/`visitor` 를 401 로 거절한다.
+  - `superadmin` — auth 계정의 `is_super_admin` 에서 lazy 부여되는 최고 권한 (service-local 수동 배정 아님). 이 API 는 superadmin 을 별도 분기하지 않고 non-`visitor` permission 으로 통과시킨다 — 즉 다른 허용 권한과 동일하게 전체 이용 가능.
+  - 그 외 any non-`visitor` body-lab permission can use the service.
+- Backend-to-auth service credential: **불필요** — auth 호출은 confidential OIDC client (`body-lab-api` client_id/secret) 의 `/oauth/token` 교환과 JWKS/discovery 공개 endpoint 뿐이며, auth admin API 를 호출하는 별도 service credential 은 코드에 존재하지 않는다 (원칙 2 명시)
 - OIDC client: `body-lab-api` confidential client registered in `auth-api-nest`
 - OIDC callback:
   - local: `http://localhost:3020/session/oidc/callback`
