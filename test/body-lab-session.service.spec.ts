@@ -234,7 +234,7 @@ describe('BodyLabSessionService', () => {
     expect(requestFetch).toHaveBeenCalledWith(
       'https://auth.example.test/api/service-applications',
       expect.objectContaining({
-        body: expect.stringContaining('tester access'),
+        body: expect.stringContaining('tester 권한 상승'),
       }),
     );
     expect(result.accessRequested).toBe(true);

@@ -435,7 +435,7 @@ export class BodyLabSessionService {
       },
       body: JSON.stringify({
         serviceKey: this.config.authServiceKey,
-        message: 'Requesting tester access for body-lab after visitor login was denied.',
+        message: 'body-lab 서비스를 사용하기 위해 tester 권한 상승을 요청합니다.',
       }),
     });
     if (!response.ok) {
