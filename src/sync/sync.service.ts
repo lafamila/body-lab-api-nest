@@ -1,7 +1,8 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import Redis from 'ioredis';
-import { Observable, Subject } from 'rxjs';
+import { Observable, Subject, takeUntil } from 'rxjs';
 import { BodyLabConfigService } from '../config/config.service';
 
 export interface SyncNotification {
@@ -31,163 +32,153 @@ export interface PredictionConfigServerSentMessage {
   data: PredictionConfigNotification;
 }
 
+const HEARTBEAT_MS = 15_000;
+
 @Injectable()
 export class SyncService implements OnModuleDestroy {
   private readonly logger = new Logger(SyncService.name);
+  private readonly origin = randomUUID();
+  private readonly local = new EventEmitter().setMaxListeners(0);
+  private readonly shutdown = new Subject<void>();
   private readonly publisher?: Redis;
-  private readonly localSyncStreams = new Map<string, Subject<ServerSentMessage>>();
-  private readonly localPredictionConfigStreams = new Map<string, Subject<PredictionConfigServerSentMessage>>();
+  private connecting?: Promise<void>;
 
   constructor(private readonly config: BodyLabConfigService) {
-    if (this.config.redisUrl) {
-      this.publisher = new Redis(this.config.redisUrl, {
-        keyPrefix: `${this.config.redisKeyPrefix}:`,
-        lazyConnect: true,
-      });
-    }
+    if (config.redisUrl) this.publisher = this.redis(config.redisUrl);
   }
 
-  async publish(
-    accountId: string,
-    resource: string,
-    action: SyncNotification['action'],
-    row: Record<string, unknown>,
-  ): Promise<void> {
-    const payload: SyncNotification = {
-      accountHash: this.accountHash(accountId),
-      resource,
-      action,
-      id: row.id,
-      cursor: String(row.updatedAt ?? row.updated_at ?? new Date().toISOString()),
-      updatedAt: row.updatedAt ?? row.updated_at,
-    };
+  private redis(url: string): Redis {
+    const client = new Redis(url, {
+      lazyConnect: true,
+      connectTimeout: 1500,
+      commandTimeout: 1500,
+      enableReadyCheck: false,
+      disableClientInfo: true,
+      enableOfflineQueue: false,
+      maxRetriesPerRequest: 0,
+      autoResendUnfulfilledCommands: false,
+      autoResubscribe: false,
+    });
+    client.on('error', () => this.logger.debug('Redis sync connection unavailable'));
+    return client;
+  }
 
-    if (!this.publisher) {
-      this.localSyncSubject(accountId).next({ type: 'sync', data: payload });
-      return;
-    }
-
-    try {
-      await this.publisher.connect().catch((error: Error & { message?: string }) => {
-        if (!error.message?.includes('already connecting') && !error.message?.includes('already connected')) {
-          throw error;
-        }
-      });
-      await this.publisher.publish(this.channel(accountId), JSON.stringify(payload));
-    } catch (error) {
-      this.logger.warn(`Redis sync publish failed: ${(error as Error).message}`);
-    }
+  async publish(accountId: string, resource: string, action: SyncNotification['action'], row: Record<string, unknown>) {
+    const updatedAt = row.updatedAt ?? row.updated_at;
+    await this.broadcast('sync', {
+      accountHash: this.accountHash(accountId), resource, action, id: row.id, updatedAt,
+      cursor: updatedAt instanceof Date ? updatedAt.toISOString() : String(updatedAt ?? new Date().toISOString()),
+    });
   }
 
   async publishPredictionConfig(accountId: string, items: unknown[]): Promise<void> {
-    const syncPayload: SyncNotification = {
-      accountHash: this.accountHash(accountId),
-      resource: 'prediction-config',
-      action: 'updated',
-      cursor: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+    const cursor = new Date().toISOString();
+    const data = {
+      accountHash: this.accountHash(accountId), resource: 'prediction-config' as const,
+      action: 'updated' as const, cursor,
     };
-    const payload: PredictionConfigNotification = {
-      accountHash: this.accountHash(accountId),
-      resource: 'prediction-config',
-      action: 'updated',
-      cursor: syncPayload.cursor,
-      items,
-    };
+    await Promise.all([
+      this.broadcast('sync', { ...data, updatedAt: cursor }),
+      this.broadcast('prediction-config', { ...data, items }),
+    ]);
+  }
 
-    if (!this.publisher) {
-      this.localSyncSubject(accountId).next({ type: 'sync', data: syncPayload });
-      this.localPredictionConfigSubject(accountId).next({ type: 'prediction-config', data: payload });
-      return;
-    }
+  private channel(kind: string, hash: string): string {
+    return `${this.config.redisKeyPrefix}:${kind}:${hash}`;
+  }
 
+  private async broadcast(kind: string, data: SyncNotification | PredictionConfigNotification): Promise<void> {
+    const channel = this.channel(kind, data.accountHash);
+    this.local.emit(channel, data);
+    const redis = this.publisher;
+    if (!redis) return;
     try {
-      await this.publisher.connect().catch((error: Error & { message?: string }) => {
-        if (!error.message?.includes('already connecting') && !error.message?.includes('already connected')) {
-          throw error;
-        }
-      });
-      await this.publisher.publish(this.channel(accountId), JSON.stringify(syncPayload));
-      await this.publisher.publish(this.predictionConfigChannel(accountId), JSON.stringify(payload));
-    } catch (error) {
-      this.logger.warn(`Redis prediction config publish failed: ${(error as Error).message}`);
+      if (redis.status === 'wait') {
+        this.connecting = redis.connect().finally(() => { this.connecting = undefined; });
+      }
+      if (this.connecting) await this.connecting;
+      if (redis.status === 'ready') {
+        await redis.publish(channel, JSON.stringify({ ...data, origin: this.origin }));
+      }
+    } catch {
+      this.logger.debug('Redis publish unavailable; event delivered locally');
     }
   }
 
   streamPredictionConfig(accountId: string): Observable<PredictionConfigServerSentMessage> {
-    return new Observable((subscriber) => {
-      if (!this.config.redisUrl) {
-        subscriber.next({
-          type: 'prediction-config-ready',
-          data: {
-            accountHash: this.accountHash(accountId),
-            resource: 'prediction-config',
-            action: 'updated',
-            cursor: new Date().toISOString(),
-            items: [],
-          },
-        });
-        const subscription = this.localPredictionConfigSubject(accountId).subscribe((event) => subscriber.next(event));
-        return () => subscription.unsubscribe();
-      }
-
-      const redis = new Redis(this.config.redisUrl, {
-        keyPrefix: `${this.config.redisKeyPrefix}:`,
-        lazyConnect: true,
-      });
-      const onMessage = (_channel: string, message: string) => {
-        subscriber.next({ type: 'prediction-config', data: JSON.parse(message) as PredictionConfigNotification });
-      };
-
-      redis.on('message', onMessage);
-      redis
-        .connect()
-        .then(() => redis.subscribe(this.predictionConfigChannel(accountId)))
-        .catch((error) => subscriber.error(error));
-
-      return () => {
-        redis.off('message', onMessage);
-        redis.disconnect();
-      };
+    const accountHash = this.accountHash(accountId);
+    const ready = (): PredictionConfigNotification => ({
+      accountHash, resource: 'prediction-config', action: 'updated',
+      cursor: new Date().toISOString(), items: [],
     });
+    return this.listen(accountHash, 'prediction-config', ready, (row) =>
+      row.resource === 'prediction-config' && row.action === 'updated' && Array.isArray(row.items)
+        ? { ...ready(), cursor: row.cursor, items: row.items } : undefined);
   }
 
   stream(accountId: string): Observable<ServerSentMessage> {
-    return new Observable((subscriber) => {
-      if (!this.config.redisUrl) {
-        subscriber.next({
-          type: 'sync-ready',
-          data: {
-            accountHash: this.accountHash(accountId),
-            resource: 'sync',
-            action: 'updated',
-            cursor: new Date().toISOString(),
-          },
+    const accountHash = this.accountHash(accountId);
+    const ready = (): SyncNotification => ({
+      accountHash, resource: 'sync', action: 'updated', cursor: new Date().toISOString(),
+    });
+    return this.listen(accountHash, 'sync', ready, (row) => {
+      const { accountHash, resource, action, cursor, id, updatedAt } = row;
+      if (typeof resource !== 'string' || !['created', 'updated', 'deleted', 'imported'].includes(action)) return;
+      if (id != null && typeof id !== 'string' && typeof id !== 'number') return;
+      if (updatedAt != null && typeof updatedAt !== 'string' && typeof updatedAt !== 'number') return;
+      return { accountHash, resource, action, cursor, id, updatedAt };
+    }, () => ({ ...ready(), id: 'heartbeat' }));
+  }
+
+  private listen<T extends SyncNotification>(
+    hash: string, kind: string, ready: () => T, decode: (row: SyncNotification & { items?: unknown }) => T | undefined,
+    heartbeat?: () => T,
+  ): Observable<{ type: string; data: T }> {
+    return new Observable<{ type: string; data: T }>((subscriber) => {
+      const channel = this.channel(kind, hash);
+      let lastSent = Date.now();
+      const send = (type: string, data: T) => {
+        lastSent = Date.now();
+        subscriber.next({ type, data });
+      };
+      const onLocal = (data: T) => send(kind, data);
+      this.local.on(channel, onLocal);
+      const timer = heartbeat && setInterval(() => {
+        if (Date.now() - lastSent >= HEARTBEAT_MS) send('heartbeat', heartbeat());
+      }, HEARTBEAT_MS);
+      const redis = this.config.redisUrl && this.redis(this.config.redisUrl);
+      if (redis) {
+        redis.on('message', (source: string, raw: string) => {
+          if (source !== channel) return;
+          let row;
+          try { row = JSON.parse(raw); } catch { return; }
+          if (row?.accountHash !== hash || row.origin === this.origin || typeof row.cursor !== 'string') return;
+          const data = decode(row);
+          if (data) send(kind, data);
         });
-        const subscription = this.localSyncSubject(accountId).subscribe((event) => subscriber.next(event));
-        return () => subscription.unsubscribe();
+        let generation = 0;
+        redis.on('close', () => { generation++; });
+        redis.on('ready', async () => {
+          const current = generation;
+          try {
+            await redis.subscribe(channel);
+            if (current === generation && redis.status === 'ready') send(kind + '-ready', ready());
+          } catch {
+            if (!subscriber.closed && current === generation && redis.status === 'ready') redis.disconnect(true);
+          }
+        });
+        // ioredis retries failed connections; local listeners remain active throughout.
+        void redis.connect().catch(() => {});
+      } else {
+        send(kind + '-ready', ready());
       }
 
-      const redis = new Redis(this.config.redisUrl, {
-        keyPrefix: `${this.config.redisKeyPrefix}:`,
-        lazyConnect: true,
-      });
-      const channel = this.channel(accountId);
-      const onMessage = (_channel: string, message: string) => {
-        subscriber.next({ type: 'sync', data: JSON.parse(message) as SyncNotification });
-      };
-
-      redis.on('message', onMessage);
-      redis
-        .connect()
-        .then(() => redis.subscribe(channel))
-        .catch((error) => subscriber.error(error));
-
       return () => {
-        redis.off('message', onMessage);
-        redis.disconnect();
+        this.local.off(channel, onLocal);
+        if (timer) clearInterval(timer);
+        if (redis) redis.disconnect();
       };
-    });
+    }).pipe(takeUntil(this.shutdown));
   }
 
   accountHash(accountId: string): string {
@@ -195,34 +186,8 @@ export class SyncService implements OnModuleDestroy {
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.shutdown.next();
+    this.shutdown.complete();
     this.publisher?.disconnect();
-  }
-
-  private channel(accountId: string): string {
-    return `sync:${this.accountHash(accountId)}`;
-  }
-
-  private predictionConfigChannel(accountId: string): string {
-    return `prediction-config:${this.accountHash(accountId)}`;
-  }
-
-  private localSyncSubject(accountId: string): Subject<ServerSentMessage> {
-    const channel = this.channel(accountId);
-    let subject = this.localSyncStreams.get(channel);
-    if (!subject) {
-      subject = new Subject<ServerSentMessage>();
-      this.localSyncStreams.set(channel, subject);
-    }
-    return subject;
-  }
-
-  private localPredictionConfigSubject(accountId: string): Subject<PredictionConfigServerSentMessage> {
-    const channel = this.predictionConfigChannel(accountId);
-    let subject = this.localPredictionConfigStreams.get(channel);
-    if (!subject) {
-      subject = new Subject<PredictionConfigServerSentMessage>();
-      this.localPredictionConfigStreams.set(channel, subject);
-    }
-    return subject;
   }
 }

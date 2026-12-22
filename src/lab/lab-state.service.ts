@@ -45,7 +45,12 @@ export class LabStateService {
     const result = await query<LabState>(insert
       ? 'insert into lab_states (account_id, document, revision) values ($1, $2, 1) on conflict (account_id) do nothing returning revision, document'
       : 'update lab_states set document = $2, revision = revision + 1 where account_id = $1 and revision = $3 returning revision, document',
-    insert ? [accountId, document] : [accountId, document, revision]);
+    insert ? [accountId, document] : [accountId, document, revision]).catch((error: unknown) => {
+      if (isRecord(error) && error.code === '23514' && error.constraint === 'no_legacy_meal_templates') {
+        throw new BadRequestException('This legacy meal preset is retired');
+      }
+      throw error;
+    });
     if (!result.rows.length) throw new ConflictException('Stale Lab revision; fetch current state');
     return result.rows[0];
   }

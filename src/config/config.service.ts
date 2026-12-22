@@ -3,6 +3,10 @@ import { AppConfig } from './app-config';
 export class BodyLabConfigService {
   constructor(private readonly config: AppConfig) {}
 
+  get photoStorage() {
+    return this.config.photoStorage;
+  }
+
   get nodeEnv(): string {
     return this.config.nodeEnv;
   }

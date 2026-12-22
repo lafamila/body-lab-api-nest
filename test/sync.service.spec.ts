@@ -4,6 +4,32 @@ import { SyncService } from '../src/sync/sync.service';
 import { BodyLabConfigService } from '../src/config/config.service';
 
 describe('SyncService', () => {
+  it('heartbeats only idle sync streams, without emitting a sync invalidation', async () => {
+    jest.useFakeTimers();
+    const config = { redisKeyPrefix: 'unit' } as BodyLabConfigService;
+    const service = new SyncService(config);
+    const events = jest.fn();
+    const subscription = service.stream('test').subscribe(events);
+    try {
+      jest.advanceTimersByTime(10000);
+      await service.publish('test', 'days', 'updated', { id: 'lab-state' });
+      jest.advanceTimersByTime(5000);
+      expect(events).toHaveBeenCalledTimes(2);
+      jest.advanceTimersByTime(15000);
+      expect(events).toHaveBeenLastCalledWith({
+        type: 'heartbeat',
+        data: { resource: 'sync', id: 'heartbeat', cursor: expect.any(String),
+          action: 'updated', accountHash: service.accountHash('test') },
+      });
+      subscription.unsubscribe();
+      jest.advanceTimersByTime(30000);
+      expect(events).toHaveBeenCalledTimes(3);
+    } finally {
+      await service.onModuleDestroy();
+      jest.useRealTimers();
+    }
+  });
+
   it('hashes account ids for sync channels and emits redis-free readiness smoke event', async () => {
     const service = new SyncService(
       new BodyLabConfigService({

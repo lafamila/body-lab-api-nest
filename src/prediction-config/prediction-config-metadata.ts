@@ -6,7 +6,14 @@ import {
   UpsertPredictionConfigItemDto,
 } from './dto';
 
+import { retiredConfigMealKeys as retiredMealKeys } from './retired-meal-keys';
+
 export type NonGlobalPredictionConfigKind = Exclude<PredictionConfigKind, 'global'>;
+
+// Keep these identities aligned with migration 020. A label alone is not a preset.
+export function isRetiredMealPreset(item: UpsertPredictionConfigItemDto): boolean {
+  return item.kind === 'meal' && retiredMealKeys.has(item.key) && item.label.trim().toLowerCase() === item.key;
+}
 
 export interface PredictionConfigShortcutPreset {
   kind: NonGlobalPredictionConfigKind;
@@ -37,10 +44,6 @@ export const PREDICTION_CONFIG_DEFAULT_INPUT_MODE: Record<NonGlobalPredictionCon
 };
 
 const shortcutPresetList: PredictionConfigShortcutPreset[] = [
-  { kind: 'meal', shortcutKey: 'salad', key: 'salad', label: 'Salad', iconKey: 'meal_salad', inputMode: 'portion_size' },
-  { kind: 'meal', shortcutKey: 'balance', key: 'balance', label: 'Balance', iconKey: 'meal_balance', inputMode: 'portion_size' },
-  { kind: 'meal', shortcutKey: 'protein', key: 'protein', label: 'Protein', iconKey: 'meal_protein', inputMode: 'portion_size' },
-  { kind: 'meal', shortcutKey: 'meat', key: 'meat', label: 'Meat', iconKey: 'meal_meat', inputMode: 'portion_size' },
   { kind: 'drink', shortcutKey: 'coffee', key: 'coffee', label: 'Coffee', iconKey: 'drink_coffee', inputMode: 'ml', defaultAmount: 500, defaultUnit: 'ml' },
   { kind: 'drink', shortcutKey: 'drink', key: 'drink', label: 'Drink', iconKey: 'drink_default', inputMode: 'ml', defaultAmount: 500, defaultUnit: 'ml' },
   { kind: 'drink', shortcutKey: 'sparkling', key: 'sparkling', label: 'Sparkling', iconKey: 'drink_sparkling', inputMode: 'ml', defaultAmount: 750, defaultUnit: 'ml' },
@@ -92,6 +95,11 @@ export function normalizePredictionConfigMetadata(kind: PredictionConfigKind, va
   assignKnownValue(metadata, 'inputMode', inputMode);
   assignKnownValue(metadata, 'defaultAmount', defaultAmount);
   assignKnownValue(metadata, 'requiredInSetup', requiredInSetup);
+
+  if (kind === 'meal') {
+    if (shortcutKey && retiredMealKeys.has(shortcutKey)) delete metadata.shortcutKey;
+    if (iconKey?.startsWith('meal_') && retiredMealKeys.has(iconKey.slice(5))) delete metadata.iconKey;
+  }
 
   if (kind === 'global') {
     return metadata;

@@ -72,12 +72,12 @@ describe('PredictionConfigController admin backup', () => {
     }, account.permission);
   });
 
-  it('leaves settings untouched when v2 personal restore denies catalog creation', async () => {
+  it.each([1, 2])('leaves settings untouched when v%s personal restore is rejected', async schemaVersion => {
     const config = {replaceAll: jest.fn()};
     const denied = new Error('denied');
     const exportImport = {import: jest.fn().mockRejectedValue(denied)};
     const controller = new PredictionConfigController(config as never, exportImport as never, {} as never);
-    await expect(controller.importAdminBackup(account, {schemaVersion:2, config:{predictionConfig:[]}, data:{}}))
+    await expect(controller.importAdminBackup(account, {schemaVersion, config:{predictionConfig:[]}, data:{}}))
       .rejects.toBe(denied);
     expect(config.replaceAll).not.toHaveBeenCalled();
   });

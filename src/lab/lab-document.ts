@@ -1,4 +1,5 @@
 import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
+import { isLegacyMealName } from '../prediction-config/retired-meal-keys';
 
 export type LabDocument = Record<string, unknown> & { exercises: {id: string}[] };
 export const DOCUMENT_BYTES = 4 * 1024 * 1024;
@@ -52,6 +53,9 @@ function check(kind: string, value: unknown): void {
     }
   } else if (fields.has(kind)) {
     if (!isRecord(value)) invalid();
+    if (kind === 'meal' && value.source === 'legacy' && isLegacyMealName(value.name)) {
+      throw new BadRequestException('This legacy meal preset is retired');
+    }
     const shape = fields.get(kind)!;
     if (Object.keys(value).some(key => !shape.has(key))) invalid();
     for (const [key, field] of shape) {

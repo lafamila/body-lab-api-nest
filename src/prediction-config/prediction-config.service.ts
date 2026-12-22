@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { SyncService } from '../sync/sync.service';
 import { PredictionConfigItemDto, PredictionConfigKind, PredictionConfigStatusDto, UpsertPredictionConfigItemDto } from './dto';
-import { hydratePredictionConfigItem, normalizePredictionConfigPayload } from './prediction-config-metadata';
+import { hydratePredictionConfigItem, isRetiredMealPreset, normalizePredictionConfigPayload } from './prediction-config-metadata';
 import { PredictionConfigRepository } from './prediction-config.repository';
 
 const REQUIRED_GLOBALS: { key: string; label: string }[] = [
@@ -62,6 +62,7 @@ export class PredictionConfigService {
   }
 
   async upsert(accountId: string, payload: UpsertPredictionConfigItemDto): Promise<PredictionConfigItemDto> {
+    if (isRetiredMealPreset(payload)) throw new BadRequestException('This legacy meal preset is retired');
     if (payload.kind === 'global') {
       throw new BadRequestException('Global prediction config keys cannot be created');
     }
@@ -73,6 +74,7 @@ export class PredictionConfigService {
   }
 
   async update(accountId: string, id: string, payload: UpsertPredictionConfigItemDto): Promise<PredictionConfigItemDto> {
+    if (isRetiredMealPreset(payload)) throw new BadRequestException('This legacy meal preset is retired');
     const item = hydratePredictionConfigItem(
       await this.repository.update(accountId, id, normalizePredictionConfigPayload(payload)),
     );
@@ -87,7 +89,8 @@ export class PredictionConfigService {
   }
 
   async replaceAll(accountId: string, payloads: UpsertPredictionConfigItemDto[]): Promise<PredictionConfigItemDto[]> {
-    const items = (await this.repository.replaceAll(accountId, payloads.map((payload) => normalizePredictionConfigPayload(payload)))).map(
+    const active = payloads.filter(payload => !isRetiredMealPreset(payload)).map(normalizePredictionConfigPayload);
+    const items = (await this.repository.replaceAll(accountId, active)).map(
       (item) => hydratePredictionConfigItem(item),
     );
     await this.publishConfig(accountId);

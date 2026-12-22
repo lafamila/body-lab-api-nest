@@ -1,4 +1,5 @@
 import { UpsertPredictionConfigItemDto } from '../src/prediction-config/dto';
+import { PREDICTION_CONFIG_SHORTCUT_PRESETS } from '../src/prediction-config/prediction-config-metadata';
 import { PredictionConfigRepository } from '../src/prediction-config/prediction-config.repository';
 import { PredictionConfigService } from '../src/prediction-config/prediction-config.service';
 
@@ -67,6 +68,18 @@ describe('PredictionConfigRepository', () => {
 });
 
 describe('PredictionConfigService', () => {
+  it('retires meal shortcuts on direct writes and skips them when restoring mixed config', async () => {
+    expect(PREDICTION_CONFIG_SHORTCUT_PRESETS.meal).toEqual([]);
+    const repository = { list: jest.fn(async () => []), replaceAll: jest.fn(async () => []) };
+    const service = new PredictionConfigService(repository as never, {publishPredictionConfig: jest.fn()} as never);
+    const retired = {kind: 'meal' as const, key: 'salad', label: 'Salad', metadata: {shortcutKey: 'salad'}};
+    const custom = {...retired, key: 'garden_box', label: 'Salad'};
+    await expect(service.upsert('a', retired)).rejects.toThrow('retired');
+    await expect(service.update('a', 'id', retired)).rejects.toThrow('retired');
+    await service.replaceAll('a', [retired, custom]);
+    expect(repository.replaceAll).toHaveBeenCalledWith('a', [expect.objectContaining({key: 'garden_box'})]);
+  });
+
   it('reports missing required globals and inactive kinds', async () => {
     const repository = {
       list: jest.fn(async () => [
@@ -127,15 +140,15 @@ describe('PredictionConfigService', () => {
         metadata: payload.metadata ?? {},
         updatedAt: 'now',
       })),
-      list: jest.fn(async () => [{ id: 'item-1', kind: 'meal', key: 'balanced', metadata: { description: 'Meal' } }]),
+      list: jest.fn(async () => [{ id: 'item-1', kind: 'meal', key: 'my_lunch', metadata: { description: 'Meal' } }]),
     };
     const sync = { publishPredictionConfig: jest.fn(async () => undefined) };
     const service = new PredictionConfigService(repository as never, sync as never);
 
     await service.upsert('account-1', {
       kind: 'meal',
-      key: 'balanced',
-      label: 'Balanced',
+      key: 'my_lunch',
+      label: 'My lunch',
       massKg: 0.6,
       metadata: { description: 'Meal' },
     });
@@ -144,7 +157,7 @@ describe('PredictionConfigService', () => {
       'account-1',
       expect.objectContaining({
         kind: 'meal',
-        key: 'balanced',
+        key: 'my_lunch',
         metadata: expect.objectContaining({
           description: 'Meal',
           iconKey: 'meal_default',

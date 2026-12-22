@@ -1,9 +1,23 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { LOG_TABLES, LogResource, LogTableConfig } from './log-resource';
 
 export type LogPayload = object;
 export type StoredLog = Record<string, unknown>;
+
+function translateMealConstraint(error: unknown): never {
+  const pg = error as {code?: string; constraint?: string} | null;
+  if (pg?.code === '23514' && pg.constraint === 'no_bare_retired_meal_key') {
+    throw new BadRequestException('This legacy meal preset is retired');
+  }
+  if (pg?.code === '23503' && pg.constraint === 'meal_logs_meal_category_id_fkey') {
+    throw new BadRequestException('Unknown or retired meal category');
+  }
+  if (pg?.code === '23503' && pg.constraint === 'manual_workout_logs_exercise_category_id_fkey') {
+    throw new BadRequestException('Unknown or retired workout category');
+  }
+  throw error;
+}
 
 @Injectable()
 export class LogsRepository {
@@ -34,7 +48,7 @@ export class LogsRepository {
         returning *
       `,
       params,
-    );
+    ).catch(translateMealConstraint);
     if (!result.rowCount) {
       throw new NotFoundException(`${resource} log not found`);
     }
@@ -131,7 +145,7 @@ export class LogsRepository {
         returning *
       `,
       params,
-    );
+    ).catch(translateMealConstraint);
     return this.toApi(result.rows[0]);
   }
 

@@ -1,7 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { photoConfig, PhotoStorageConfig } from './photo-config';
 
 export interface AppConfig {
+  photoStorage?: PhotoStorageConfig;
   nodeEnv: string;
   host: string;
   port: number;
@@ -100,6 +102,7 @@ function localDatabaseUrl(): string {
 
 export function loadAppConfig(): AppConfig {
   return {
+    photoStorage: photoConfig(process.env),
     nodeEnv: process.env.NODE_ENV ?? 'development',
     host: process.env.HOST ?? '0.0.0.0',
     port: intFromEnv('PORT', 3020),

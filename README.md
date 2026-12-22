@@ -106,10 +106,14 @@ All domain routes require a valid body-lab session. Native clients send it throu
 
 Deploy the API before enabling native sync. The normal migration runner
 (`npm run db:migrate`, also invoked by the Docker entrypoint) applies
-`018_lab_state.sql` once. It creates an empty account-keyed table only:
-no backfill, new profile, sample data, or conversion/deletion of legacy logs.
-To roll back the binary, leave the table and migration ledger intact. An older
-server cannot sync Lab state or include it in a backup.
+018 (account state), 019 (private meal photos) and 020 (legacy meal retirement).
+**Back up PostgreSQL before deployment.** Migration 020 deletes old V1 meal presets,
+bare matching category logs and imported legacy meal/favorite placeholders.
+It updates affected revisions and unlinks obsolete category references on retained
+logs. It preserves manual native meals including their protein values, edited
+labels, unrelated categories, other logs and account data. Rolling back the image
+does not restore deleted data. Avoid running old writers during this migration.
+Use `node --test scripts/test-retired-meals.cjs` for an isolated regression check.
 
 - `GET /lab/state` with the existing `X-Body-Lab-Session` returns
   `{"revision":0,"document":null}` for an untouched account.
@@ -137,6 +141,29 @@ server cannot sync Lab state or include it in a backup.
   revision; v1 restore only replaces legacy collections. The personal and
   admin backup import routes accept up to 12 MiB. Admin prediction settings
   retain their existing independent restore operation.
+
+### Private meal photos and live updates
+
+Migration 019 adds photo metadata and a transactional deletion queue. Create a **private**
+Cloudflare R2 bucket and give only this API an Object Read & Write key for that bucket.
+Copy the six storage settings in [.env.example](.env.example) to the server env file,
+selecting `STORAGE_BACKEND=r2`. Use the R2 S3 endpoint, not a public domain.
+Do not enable public access or automatic bucket creation. No client AWS credentials.
+With storage disabled (default), photo calls return 503; ordinary sync still works.
+
+- After saving the meal to the authenticated account's document, list with
+  `GET /lab/meals/:mealId/photos` and use PUT, GET or DELETE on
+  `/lab/meals/:mealId/photos/:photoId`. Use the same session header as state sync.
+  IDs are UUIDs. PUT a raw JPEG (6 MiB max, 12 per meal); repeat identical PUTs safely.
+  Photos are **not** in JSON backups. Removing a meal, including by restoring another
+  document, schedules deletion of its objects. Back up the DB and bucket together.
+- All replicas need the same `REDIS_URL` and `REDIS_KEY_PREFIX`; isolate environments
+  by prefix. Allow long-lived `/sync/events` responses, disable proxy buffering and
+  caching, and allow request sizes for both photos and imports. Redis signals are
+  not persistent: re-read after subscription or reconnect. Local events still work
+  when Redis is unavailable. Do not mix older and newer channel naming across replicas.
+- Checks: `node scripts/test-meal-photos.cjs` (disposable PostgreSQL) and
+  `node scripts/test-lab-redis.cjs` (loopback Redis, separate namespace).
 
 Isolated database regression check after building:
 `node --test scripts/test-lab-postgres.cjs`. This starts a disposable

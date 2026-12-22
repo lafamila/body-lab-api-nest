@@ -150,10 +150,9 @@ export class PredictionConfigController {
         data: body.data,
       }, account.permission);
     };
-    // V2 may deny catalog additions. Do not change admin settings on denial.
-    if (body.schemaVersion === 2) await restoreData();
+    // Both schemas can contain retired meals. Preserve settings on restore denial.
+    await restoreData();
     if (predictionConfig) result.predictionConfig = (await this.service.replaceAll(account.accountId, predictionConfig)).length;
-    if (body.schemaVersion === 1) await restoreData();
 
     return {
       schemaVersion: body.schemaVersion,
@@ -604,10 +603,6 @@ const DEFAULT_INPUT_MODES = ${defaultInputModesJson};
 const INPUT_MODE_OPTIONS = ${inputModesJson};
 const ICON_LABELS = {
   meal_default: 'Meal',
-  meal_salad: 'Salad',
-  meal_balance: 'Balance',
-  meal_protein: 'Protein',
-  meal_meat: 'Meat',
   drink_default: 'Drink',
   drink_coffee: 'Coffee',
   drink_sparkling: 'Sparkling',
@@ -636,7 +631,7 @@ const KIND_INPUT_MODE_OPTIONS = {
 };
 const FORM_HELP = {
   global: 'global value는 table에서 선택해 수정만 가능합니다. 새 global key 생성은 계속 막혀 있습니다.',
-  meal: 'meal.massKg는 기본 1회 섭취 무게, stoolRatio는 배출 비율입니다. shortcut은 소/중/대 입력 흐름을 전제로 metadata.inputMode=portion_size를 채웁니다.',
+  meal: 'meal.massKg는 기본 1회 섭취 무게, stoolRatio는 배출 비율입니다.',
   drink: 'drink.massKg는 기본 입력량(defaultAmount/defaultUnit) 기준 무게입니다. coffee, drink, sparkling shortcut은 기본 ml를 미리 채웁니다.',
   bathroom: 'bathroom.massKg는 이벤트 1회 기준 변화량입니다. 소변/대변 shortcut은 입력 없이 저장 가능한 metadata.inputMode=none을 채웁니다.',
   workout: 'workout.minuteFactor는 예측에서 쓰는 감소 계수입니다. walk/stairs/squat/pushup은 times, run은 minutes shortcut을 사용합니다.'
