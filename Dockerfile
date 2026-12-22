@@ -9,12 +9,16 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
 
+# Reuse the locked install without a second registry request or shipping dev tools.
+FROM deps AS runtime-deps
+RUN npm prune --omit=dev --offline --ignore-scripts --no-audit --no-fund
+
 FROM node:22-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 # Standalone runtime image for body-lab-api-nest; Postgres/Redis/auth hosts are injected via env.
 COPY package*.json ./
-RUN npm ci --omit=dev
+COPY --from=runtime-deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY src/database/migrations ./dist/database/migrations
 EXPOSE 3020
