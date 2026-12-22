@@ -1,5 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put, Query, Res, Sse, UseGuards } from '@nestjs/common';
-import { IsInt, IsObject, IsOptional, Min } from 'class-validator';
+import { IsIn, IsInt, IsObject, IsOptional, IsString } from 'class-validator';
 import { Response } from 'express';
 import { Observable } from 'rxjs';
 import { AuthAccountParam } from '../auth/auth-account.decorator';
@@ -27,8 +27,12 @@ import { PredictionConfigService } from './prediction-config.service';
 
 class ImportBodyLabAdminBackupDto {
   @IsInt()
-  @Min(1)
+  @IsIn([1, 2])
   schemaVersion!: number;
+
+  @IsOptional()
+  @IsString()
+  exportedAt?: string;
 
   @IsOptional()
   @IsObject()
@@ -121,7 +125,7 @@ export class PredictionConfigController {
       this.service.list(account.accountId, true),
     ]);
     return {
-      schemaVersion: 1,
+      schemaVersion: personalData.schemaVersion,
       exportedAt: new Date().toISOString(),
       config: {
         predictionConfig,
@@ -138,19 +142,21 @@ export class PredictionConfigController {
     }
 
     const result: Record<string, unknown> = {};
-    if (body.config) {
-      const predictionConfig = this.normalizePredictionConfig(body.config.predictionConfig);
-      result.predictionConfig = (await this.service.replaceAll(account.accountId, predictionConfig)).length;
-    }
-    if (body.data) {
+    const predictionConfig = body.config ? this.normalizePredictionConfig(body.config.predictionConfig) : undefined;
+    const restoreData = async () => {
+      if (!body.data) return;
       result.personalData = await this.exportImportService.import(account.accountId, {
         schemaVersion: body.schemaVersion,
         data: body.data,
-      });
-    }
+      }, account.permission);
+    };
+    // V2 may deny catalog additions. Do not change admin settings on denial.
+    if (body.schemaVersion === 2) await restoreData();
+    if (predictionConfig) result.predictionConfig = (await this.service.replaceAll(account.accountId, predictionConfig)).length;
+    if (body.schemaVersion === 1) await restoreData();
 
     return {
-      schemaVersion: 1,
+      schemaVersion: body.schemaVersion,
       importedAt: new Date().toISOString(),
       imported: result,
     };
@@ -328,12 +334,12 @@ const loginHtml = `<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>body-lab admin login</title>
+  <title>BodyLab admin login</title>
   <style>${baseStyle}</style>
 </head>
 <body>
 <main>
-  <h1>body-lab admin</h1>
+  <h1>BodyLab admin</h1>
   <section>
     <h2>로그인</h2>
     <div class="row">
@@ -397,13 +403,13 @@ const adminHtml = `<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>body-lab admin</title>
+  <title>BodyLab admin</title>
   <style>${baseStyle}</style>
 </head>
 <body>
 <main>
   <div class="toolbar">
-    <h1>body-lab admin</h1>
+    <h1>BodyLab admin</h1>
     <button onclick="logout()">Logout</button>
   </div>
   <div id="statusBar" class="status-bar"></div>

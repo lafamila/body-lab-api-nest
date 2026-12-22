@@ -20,7 +20,7 @@ This repo is not a root `docker-compose.yml` app service. For local/dev it can u
 - Local Mac/simulator URL: `http://localhost:3020`
 - Physical iPhone dev URL: `http://{LAN_IP}:3020`
 - Local dev should bind `HOST=0.0.0.0` when testing from another device on the LAN
-- Auth-side service setup is request-driven: submit a `body-lab` service onboarding request to `auth-api-nest`, approve it in `/admin`, then copy any one-time OIDC/service credential secrets into this service's `.env` or secret manager. Do not create or edit body-lab service specs through direct auth admin write endpoints.
+- Auth-side service setup is request-driven: submit a `body-lab` service onboarding request to OhAuth, sign in via `/login` and approve it in the superadmin console at `/` after OTP. Store the one-time confidential OIDC client secret only on the server. Use an update request for changes to an approved spec.
 
 ## Environment
 
@@ -60,6 +60,24 @@ npm run test:e2e
 docker build -t body-lab-api-nest .
 ```
 
+### Synology production
+
+The NAS checkout is `/volume1/www/_System/body-lab-api-nest` on `main`. The launcher is a separate workspace file, `/volume1/www/_System/.scripts/deploy-body-lab-prod.sh`. Upload it with the workspace scripts before first use. A pull in this API repo alone cannot install the launcher.
+
+1. Provision a dedicated `body_lab` database and role on shared PostgreSQL. Grant schema creation/migration privileges and ensure pgcrypto is available. Back up the existing database before deployment. Do not run demo seeds or reset storage.
+2. Restrict the NAS repo's untracked `.env` to its owner. Use Docker-network hosts in `DATABASE_URL` (e.g. `teddy-postgres:5432/body_lab`) and `REDIS_URL` (e.g. `redis://teddy-redis:6379/0`); keep a unique `REDIS_KEY_PREFIX`. Use unquoted Docker env-file values. Do not use the laptop's localhost endpoints.
+3. Set `NODE_ENV=production`, `HOST=0.0.0.0`, `PORT=3020`, `PUBLIC_BASE_URL` and `PRODUCTION_BASE_URL` to `https://lab.lafamila.xyz`. Omit development LAN settings. Set `AUTH_API_BASE_URL` and `AUTH_ISSUER_URL` to `https://auth.lafamila.xyz`, and omit the development JWKS override for discovery. The authorize URL must work in the phone's browser. Confirm service `body-lab`, audience `service:body-lab`, confidential client `body-lab-api`, its production secret and exact `BODY_LAB_OIDC_REDIRECT_URI=https://lab.lafamila.xyz/session/oidc/callback` in production OhAuth.
+4. Proxy HTTPS `lab.lafamila.xyz` to `127.0.0.1:3020` on the NAS. Forward paths unchanged (no added `/api` prefix). Disable response buffering for `/sync/events`, allow long-lived SSE connections, and allow at least 12 MiB request bodies for backup import.
+
+```sh
+cd /volume1/www/_System
+bash .scripts/deploy-body-lab-prod.sh --dry-run
+bash .scripts/deploy-body-lab-prod.sh
+curl -fsS https://lab.lafamila.xyz/health
+```
+
+The Docker entrypoint applies pending migrations before startup. Restarting this API invalidates in-memory sessions; sign in again. A healthy HTTP response is not proof of OIDC or cross-device sync. Verify login and, with sync enabled on both devices, a same-account edit and refresh. Photos are not synced.
+
 ## API Surface
 
 - `GET /health`
@@ -83,6 +101,48 @@ docker build -t body-lab-api-nest .
 - `GET /sync/events` for server-sent events; clients pull changed records after each notification
 
 All domain routes require a valid body-lab session. Native clients send it through `X-Body-Lab-Session`; browser-style clients can use the `body_lab_session` cookie.
+
+### BodyLab native state and rollout
+
+Deploy the API before enabling native sync. The normal migration runner
+(`npm run db:migrate`, also invoked by the Docker entrypoint) applies
+`018_lab_state.sql` once. It creates an empty account-keyed table only:
+no backfill, new profile, sample data, or conversion/deletion of legacy logs.
+To roll back the binary, leave the table and migration ledger intact. An older
+server cannot sync Lab state or include it in a backup.
+
+- `GET /lab/state` with the existing `X-Body-Lab-Session` returns
+  `{"revision":0,"document":null}` for an untouched account.
+- `PUT /lab/state` accepts exactly `{revision,document}` and returns the saved
+  envelope. Send the revision from GET (0 to create); a stale revision returns
+  HTTP 409. Refetch and resolve the conflict; do not silently replay stale
+  state. Each committed write invalidates the existing account SSE resource
+  `days`. The event contains no document or measurement.
+- Document schema 1 stores the native LabDocument, including per-day records.
+  Timestamps are ISO-8601, day keys are YYYY-MM-DD, optional values may be
+  omitted or null. Only defined fields and summary health metrics are accepted;
+  trend-only forecasts may omit intakeKcal and activityKcal independently.
+  The seven standard exercise IDs are available to every permitted account.
+  Adding a custom catalog ID via PUT or v2 restore requires the destination
+  session's admin or superadmin permission (403 otherwise). Other members can
+  tune existing custom exercises; a deleted custom ID needs an admin to re-add.
+  The schema excludes photo attachments, sample streams, credentials and ownership fields.
+  Consent for uploading summaries is handled by the client before PUT.
+  Maximum compact JSON document size: 4 MiB (UTF-8); the PUT parser permits an
+  extra 64 KiB for the envelope. Configure upstream request limits accordingly.
+- Full backups remain schema 1 when no Lab state exists. Schema 2 adds
+  `data.labDocument` alongside all legacy collections, without any source
+  account ID or revision. Explicit v2 restore replaces those collections and
+  the destination document in one transaction, advancing the destination
+  revision; v1 restore only replaces legacy collections. The personal and
+  admin backup import routes accept up to 12 MiB. Admin prediction settings
+  retain their existing independent restore operation.
+
+Isolated database regression check after building:
+`node --test scripts/test-lab-postgres.cjs`. This starts a disposable
+PostgreSQL cluster with a private Unix socket, applies the migrations, tests
+competing writes and backup rollback, then stops and removes the cluster.
+Requires local `initdb`, `pg_ctl` and pgcrypto; does not use DATABASE_URL.
 
 ## OIDC Login Flow
 

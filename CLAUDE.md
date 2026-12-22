@@ -53,6 +53,9 @@ NestJS API server for body-lab: account-scoped diet/body research data storage, 
 - Prediction: store client-generated rule-based v1 prediction snapshots; do not host ML in current scope
 
 ## Expected Modules
+- `lab` — session-account scoped native state, migration 018, JSON schema 1,
+  atomic revision checks and post-write `days` invalidation. Backup v2 adds
+  `data.labDocument`; v1 restores never overwrite Lab state. See README rollout notes.
 - `auth` — OIDC start/callback/complete, session issuance, JWKS/discovery/token validation, and service permission guard
 - `taxonomy` — meal/exercise categories served to clients
 - `logs` — weight, meal, drink, activity, manual workout, bathroom events

@@ -82,15 +82,14 @@ export class PredictionsRepository {
     return this.toApi(result.rows[0]);
   }
 
-  async replaceAll(accountId: string, payloads: PredictionPayload[]): Promise<PredictionSnapshot[]> {
-    return this.database.transaction(async (query) => {
-      await query('delete from prediction_snapshots where account_id = $1', [accountId]);
-      const rows: PredictionSnapshot[] = [];
-      for (const payload of payloads) {
-        rows.push(await this.createWithQuery(query, accountId, payload));
-      }
-      return rows;
-    });
+  async replaceAll(accountId: string, payloads: PredictionPayload[], query?: DatabaseService['query']): Promise<PredictionSnapshot[]> {
+    if (!query) return this.database.transaction(q => this.replaceAll(accountId, payloads, q));
+    await query('delete from prediction_snapshots where account_id = $1', [accountId]);
+    const rows: PredictionSnapshot[] = [];
+    for (const payload of payloads) {
+      rows.push(await this.createWithQuery(query, accountId, payload));
+    }
+    return rows;
   }
 
   private async get(accountId: string, id: string): Promise<PredictionSnapshot> {

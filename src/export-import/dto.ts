@@ -1,6 +1,10 @@
-import { IsInt, IsObject, Min } from 'class-validator';
+import { IsInt, IsObject, IsOptional, IsString, Min } from 'class-validator';
 
 export class ImportBodyLabDataDto {
+  @IsOptional()
+  @IsString()
+  exportedAt?: string;
+
   @IsInt()
   @Min(1)
   schemaVersion!: number;

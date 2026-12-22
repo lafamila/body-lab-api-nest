@@ -58,16 +58,15 @@ export class LogsRepository {
     return this.toApi(result.rows[0]);
   }
 
-  async replaceAll(resource: LogResource, accountId: string, payloads: LogPayload[]): Promise<StoredLog[]> {
-    return this.database.transaction(async (query) => {
-      const config = LOG_TABLES[resource];
-      await query(`delete from ${config.table} where account_id = $1`, [accountId]);
-      const rows: StoredLog[] = [];
-      for (const payload of payloads) {
-        rows.push(await this.createWithQuery(query, resource, accountId, payload));
-      }
-      return rows;
-    });
+  async replaceAll(resource: LogResource, accountId: string, payloads: LogPayload[], query?: DatabaseService['query']): Promise<StoredLog[]> {
+    if (!query) return this.database.transaction(q => this.replaceAll(resource, accountId, payloads, q));
+    const config = LOG_TABLES[resource];
+    await query(`delete from ${config.table} where account_id = $1`, [accountId]);
+    const rows: StoredLog[] = [];
+    for (const payload of payloads) {
+      rows.push(await this.createWithQuery(query, resource, accountId, payload));
+    }
+    return rows;
   }
 
   async get(resource: LogResource, accountId: string, id: string): Promise<StoredLog> {

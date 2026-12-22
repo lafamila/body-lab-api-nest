@@ -178,12 +178,12 @@ function callbackHtml(input: {
   const safeRetryUri = escapeHtml(retryUri ?? '');
   const safeAccessRequestUri = escapeHtml(accessRequestUri ?? '');
   const appOpenUriJson = JSON.stringify(appOpenUri ?? '');
-  const title = error ? 'body-lab login failed' : 'body-lab login complete';
+  const title = error ? 'BodyLab login failed' : 'BodyLab login complete';
   const message = error
     ? `<p>Login failed.</p><p class="error">${safeError}</p>${safeErrorCode ? `<p class="muted">Code: ${safeErrorCode}</p>` : ''}${accessRequested ? '<p class="notice">권한 요청을 보냈습니다.</p>' : ''}`
     : `<p>Login complete.</p><p class="muted">Transaction: ${safeTransactionId}</p>`;
   const openApp = appOpenUri
-    ? `<a class="button" id="open-app" href="${safeAppOpenUri}">Open body-lab app</a>
+    ? `<a class="button" id="open-app" href="${safeAppOpenUri}">Open BodyLab app</a>
        <p class="muted">If the app did not open automatically, use the button above.</p>`
     : '';
   const retryLogin = retryUri
@@ -192,7 +192,7 @@ function callbackHtml(input: {
     : '';
   const requestAccess = accessRequestUri
     ? `<a class="button" id="request-access" href="${safeAccessRequestUri}">권한 요청하기</a>
-       <p class="muted">Request tester access for body-lab.</p>`
+       <p class="muted">Request tester access for BodyLab.</p>`
     : '';
   return `<!doctype html>
 <html lang="en">

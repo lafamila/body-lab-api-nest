@@ -17,6 +17,6 @@ export class ExportImportController {
 
   @Post('import')
   import(@AuthAccountParam() account: AuthAccount, @Body() body: ImportBodyLabDataDto) {
-    return this.exportImportService.import(account.accountId, body);
+    return this.exportImportService.import(account.accountId, body, account.permission);
   }
 }

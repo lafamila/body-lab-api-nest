@@ -2,6 +2,9 @@ import { BadRequestException } from '@nestjs/common';
 import { ExportImportService } from '../src/export-import/export-import.service';
 
 describe('ExportImportService', () => {
+  const transaction = { transaction: (run: (q: unknown) => unknown) => run(jest.fn()) };
+  const document = { schemaVersion: 1, goals: [], days: {}, favorites: [], exercises: [], bests: {}, basalFactor: 1, calibrations: [] };
+  const state = { read: jest.fn(), restore: jest.fn(), notify: jest.fn() };
   it('exports and imports account-scoped data without payload account ownership', async () => {
     const logs = {
       list: jest.fn(async (resource: string) => [{ clientEventId: `${resource}-1` }]),
@@ -12,21 +15,29 @@ describe('ExportImportService', () => {
       replaceAll: jest.fn(async (_accountId: string, rows: unknown[]) => rows),
     };
     const sync = { publish: jest.fn(async () => undefined) };
-    const service = new ExportImportService(logs as never, predictions as never, sync as never);
+    const service = new ExportImportService(logs as never, predictions as never, sync as never, state as never, transaction as never);
+    state.read.mockResolvedValue({ revision: 0, document: null });
 
     const exported = await service.export('account-1');
     const imported = await service.import('account-2', exported);
 
     expect(exported.schemaVersion).toBe(1);
     expect(logs.list).toHaveBeenCalledWith('weights', 'account-1');
-    expect(logs.replaceAll).toHaveBeenCalledWith('weights', 'account-2', [{ clientEventId: 'weights-1' }]);
+    expect(logs.replaceAll).toHaveBeenCalledWith('weights', 'account-2', [{ clientEventId: 'weights-1' }], expect.any(Function));
+    expect(state.restore).not.toHaveBeenCalled();
     expect(imported.imported.predictions).toBe(1);
     expect(exported.data['daily-checkins']).toBeUndefined();
     expect(sync.publish).toHaveBeenCalledWith('account-2', 'export-import', 'imported', expect.any(Object));
+    state.read.mockResolvedValue({ revision: 20, document });
+    const backup = await service.export('account-1');
+    expect(backup).toMatchObject({schemaVersion: 2, data: {labDocument: document}});
+    await service.import('account-2', backup, 'admin');
+    expect(state.restore).toHaveBeenCalledWith(expect.any(Function), 'account-2', document, 'admin');
+    expect(state.notify).toHaveBeenCalledWith('account-2');
   });
 
   it('rejects import rows that carry account ownership fields', async () => {
-    const service = new ExportImportService({} as never, {} as never, {} as never);
+    const service = new ExportImportService({} as never, {} as never, {} as never, state as never, transaction as never);
 
     await expect(
       service.import('account-1', {

@@ -27,7 +27,7 @@ describe('SessionController', () => {
 
     expect(response.redirect).not.toHaveBeenCalled();
     expect(response.type).toHaveBeenCalledWith('html');
-    expect(response.send).toHaveBeenCalledWith(expect.stringContaining('Open body-lab app'));
+    expect(response.send).toHaveBeenCalledWith(expect.stringContaining('Open BodyLab app'));
     expect(response.send).toHaveBeenCalledWith(expect.stringContaining('bodylab-mac://auth/callback'));
     expect(response.cookie).toHaveBeenCalledWith(
       'body_lab_session',
@@ -59,11 +59,11 @@ describe('SessionController', () => {
     await controller.oidcCallback(undefined, 'state-1', 'access_denied', 'body-lab non-visitor permission is required', response);
 
     expect(response.redirect).not.toHaveBeenCalled();
-    expect(response.send).toHaveBeenCalledWith(expect.stringContaining('body-lab login failed'));
+    expect(response.send).toHaveBeenCalledWith(expect.stringContaining('BodyLab login failed'));
     expect(response.send).toHaveBeenCalledWith(expect.stringContaining('body-lab non-visitor permission is required'));
     expect(response.send).toHaveBeenCalledWith(expect.stringContaining('권한 요청하기'));
     expect(response.send).toHaveBeenCalledWith(expect.stringContaining('http://localhost:3020/session/oidc/request-access'));
-    expect(response.send).not.toHaveBeenCalledWith(expect.stringContaining('Open body-lab app'));
+    expect(response.send).not.toHaveBeenCalledWith(expect.stringContaining('Open BodyLab app'));
     expect(response.send).not.toHaveBeenCalledWith(expect.stringContaining('다시 로그인하기'));
   });
 

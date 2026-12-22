@@ -69,7 +69,17 @@ describe('PredictionConfigController admin backup', () => {
     expect(exportImport.import).toHaveBeenCalledWith('account-1', {
       schemaVersion: 1,
       data: { weights: [{ measuredAt: '2026-06-11T00:00:00.000Z', valueKg: '104.9' }] },
-    });
+    }, account.permission);
+  });
+
+  it('leaves settings untouched when v2 personal restore denies catalog creation', async () => {
+    const config = {replaceAll: jest.fn()};
+    const denied = new Error('denied');
+    const exportImport = {import: jest.fn().mockRejectedValue(denied)};
+    const controller = new PredictionConfigController(config as never, exportImport as never, {} as never);
+    await expect(controller.importAdminBackup(account, {schemaVersion:2, config:{predictionConfig:[]}, data:{}}))
+      .rejects.toBe(denied);
+    expect(config.replaceAll).not.toHaveBeenCalled();
   });
 
   it('renders the hosted login entry button as 로그인', () => {
