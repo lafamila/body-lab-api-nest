@@ -1,11 +1,40 @@
-import { BadRequestException, ConflictException, PayloadTooLargeException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, PayloadTooLargeException } from '@nestjs/common';
 import { DOCUMENT_BYTES, validateDocument } from '../src/lab/lab-document';
 import { LabStateService } from '../src/lab/lab-state.service';
 
 const document = { schemaVersion: 1, days: {}, bests: {}, goals: [], exercises: [], favorites: [], basalFactor: 1, calibrations: [] };
 const day = { meals: [], sets: [], challenges: [], history: [], slept: false, inputVersion: 0 };
+const ingredient = {id:'35C06224-227C-43D1-B0A6-EA77532ECB39', name:'fixture', unit:'g', base:100, amount:50, sprite:2};
+const meal = {...ingredient, date:'2026-12-23T00:00:00Z', source:'manual', ingredients:[]};
 
 describe('Lab state wire contract', () => {
+  it.each([
+    [{sugars:3.5}, {carbs:3.5, sugars:3.5}],
+    [{sugars:0, carbs:null}, {carbs:0, sugars:0}],
+    [{sugars:3, carbs:3}, {carbs:3, sugars:3}],
+    [{sugars:3, carbs:12}, {carbs:12, sugars:3}],
+    [{carbs:12}, {carbs:12}],
+    [{sugars:null}, {sugars:null}],
+  ])('stores meal nutrients %j without double counting or replacing unknowns', (nutrients, expected) => {
+    const meals = [{...meal, nutrients}];
+    const validated = validateDocument({...document, days:{'2026-12-23':{...day, meals}}});
+    expect(validated.days).toEqual({'2026-12-23':{...day, meals:[{...meal, nutrients:expected}]}});
+  });
+  it.each([{sugars:-1}, {sugars:Infinity}, {sugars:NaN}, {sugars:'3'}, {carbs:0, sugars:1}])(
+    'rejects invalid favorite ingredient nutrients %j', nutrients => {
+      const favorites = [{...meal, nutrients:{}, ingredients:[{...ingredient, nutrients}]}];
+      expect(() => validateDocument({...document, favorites})).toThrow(BadRequestException);
+    });
+  it('keeps member catalog additions limited to standard exercise IDs', async () => {
+    const db = {query:jest.fn().mockResolvedValue({rows:[]})};
+    const state = new LabStateService(db as never, {publish:jest.fn()} as never);
+    const exercise = (id: string) => ({id, name:id, unit:'reps', kcalPerUnit:1, factor:1, sprite:1});
+    const catalog = {...document, exercises:['squat','walk'].map(exercise)};
+    db.query.mockResolvedValueOnce({rows:[]}).mockResolvedValueOnce({rows:[{revision:1, document:catalog}]});
+    await expect(state.write('new', {revision:0, document:catalog}, 'member')).resolves.toEqual({revision:1, document:catalog});
+    const custom = {...catalog, exercises:[...catalog.exercises, exercise('custom')]};
+    await expect(state.write('other', {revision:0, document:custom}, 'member')).rejects.toThrow(ForbiddenException);
+  });
   it('preserves ISO timestamps and Swift-omitted or null measurements', () => {
     const date = '2026-12-23T05:06:07.123+09:00';
     const fixture = { ...document, days: { '2026-12-23': {

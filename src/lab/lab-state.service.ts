@@ -4,7 +4,7 @@ import { SyncService } from '../sync/sync.service';
 import { isRecord, LabDocument, validateDocument } from './lab-document';
 
 export interface LabState { revision: number; document: LabDocument | null }
-const standardExercises = ['pushup', 'knee', 'assisted', 'pullup', 'walk', 'uphill', 'stairs'];
+const standardExercises = ['pushup', 'knee', 'assisted', 'pullup', 'squat', 'walk', 'uphill', 'stairs'];
 
 @Injectable()
 export class LabStateService {

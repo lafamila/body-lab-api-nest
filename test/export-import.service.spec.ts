@@ -36,6 +36,26 @@ describe('ExportImportService', () => {
     expect(state.notify).toHaveBeenCalledWith('account-2');
   });
 
+  it('normalizes sugar-only favorite and ingredient labels on v2 restore and rejects inconsistent totals', async () => {
+    const replaceAll = jest.fn().mockResolvedValue([]);
+    const restore = jest.fn();
+    const service = new ExportImportService({replaceAll} as never, {replaceAll} as never,
+      {publish:jest.fn()} as never, {restore, notify:jest.fn()} as never, transaction as never);
+    const item = {id:'35C06224-227C-43D1-B0A6-EA77532ECB39', name:'fixture', unit:'g', base:100, amount:50, sprite:2};
+    const backup = (carbs: number | null) => ({schemaVersion:2, data:{
+      weights:[], meals:[], drinks:[], 'health-imports':[], 'manual-workouts':[], bathroom:[], predictions:[],
+      labDocument:{...document, favorites:[{...item, date:'2026-12-23T00:00:00Z', source:'manual',
+        nutrients:{sugars:6}, ingredients:[{...item, nutrients:{carbs, sugars:2}}]}]},
+    }});
+    await expect(service.import('member', backup(1), 'member')).rejects.toThrow(BadRequestException);
+    expect(restore).not.toHaveBeenCalled();
+    expect(replaceAll).not.toHaveBeenCalled();
+    await service.import('member', backup(null), 'member');
+    expect(restore.mock.calls[0][2].favorites[0]).toMatchObject({
+      nutrients:{carbs:6, sugars:6}, ingredients:[{nutrients:{carbs:2, sugars:2}}],
+    });
+  });
+
   it('rejects import rows that carry account ownership fields', async () => {
     const service = new ExportImportService({} as never, {} as never, {} as never, state as never, transaction as never);
 

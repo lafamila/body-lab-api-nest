@@ -27,7 +27,7 @@ describe('Health e2e', () => {
       account: { accountId, permission:'member', claims:{ privateClaim:'fixture' } },
     } as never);
     const document = { schemaVersion:1, goals:[], days:{}, favorites:[], bests:{}, calibrations:[], basalFactor:1,
-      exercises:['pushup','knee','assisted','pullup','walk','uphill','stairs'].map(id => ({
+      exercises:['pushup','knee','assisted','pullup','squat','walk','uphill','stairs'].map(id => ({
         id, name:id, unit:'min', factor:1, kcalPerUnit:1, sprite:1,
       })) };
     const query = jest.spyOn(app.get(DatabaseService), 'query')

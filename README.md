@@ -126,7 +126,15 @@ Use `node --test scripts/test-retired-meals.cjs` for an isolated regression chec
   Timestamps are ISO-8601, day keys are YYYY-MM-DD, optional values may be
   omitted or null. Only defined fields and summary health metrics are accepted;
   trend-only forecasts may omit intakeKcal and activityKcal independently.
-  The seven standard exercise IDs are available to every permitted account.
+  Meal, favorite and ingredient `nutrients` accept optional `sugars` in grams.
+  Supply a finite nonnegative number, or omit it/use null when unknown.
+  Sugars are included in total `carbs`: an explicit total below sugars is rejected.
+  If sugars are known and carbs are omitted or null, the API stores carbs equal
+  to sugars, including zero. PUT and v2 restore apply the same rules; old
+  documents without sugars need no migration.
+  Every permitted account can use `pushup`, `knee`, `assisted`, `pullup`,
+  `squat`, `walk`, `uphill`, and `stairs`. Walking remains valid for historical
+  records and HealthKit imports.
   Adding a custom catalog ID via PUT or v2 restore requires the destination
   session's admin or superadmin permission (403 otherwise). Other members can
   tune existing custom exercises; a deleted custom ID needs an admin to re-add.

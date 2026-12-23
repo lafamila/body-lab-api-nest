@@ -10,7 +10,7 @@ const shapes: Record<string, string> = {
   document: 'schemaVersion:int profile?:profile goals:goal[] days:days favorites:meal[] exercises:exercise[] bests:bests basalFactor:num calibrations:calibration[]',
   profile: 'heightCm:num goalKg:num goalDay:dayKey bedtime:text activityMinutes:int restDays:int[] restingKcal?:num',
   goal: 'id:uuid date:date profile:profile',
-  nutrition: 'kcal?:num carbs?:num protein?:num fat?:num',
+  nutrition: 'kcal?:num carbs?:num sugars?:num protein?:num fat?:num',
   ingredient: 'id:uuid name:text unit:text base:num amount:num nutrients:nutrition sprite:int',
   meal: 'id:uuid date:date name:text unit:text base:num amount:num nutrients:nutrition ingredients:ingredient[] sprite:int source:text',
   exercise: 'id:text name:text unit:text kcalPerUnit:num factor:num sprite:int',
@@ -61,6 +61,10 @@ function check(kind: string, value: unknown): void {
     for (const [key, field] of shape) {
       if (field.optional && value[key] == null) continue;
       check(field.kind, value[key]);
+    }
+    if (kind === 'nutrition' && typeof value.sugars === 'number') {
+      if (value.sugars < 0 || (typeof value.carbs === 'number' && value.carbs < value.sugars)) invalid();
+      value.carbs ??= value.sugars;
     }
   } else {
     switch (kind) {
