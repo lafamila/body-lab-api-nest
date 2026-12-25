@@ -4,6 +4,13 @@ import { isLegacyMealName } from '../prediction-config/retired-meal-keys';
 export type LabDocument = Record<string, unknown> & { exercises: {id: string}[] };
 export const DOCUMENT_BYTES = 4 * 1024 * 1024;
 export const PERSONAL_TREND = 'personal-trend-v2';
+export const MORNING_FORECAST = 'morning-09-v3';
+const morningEvidence = {
+  targetAt:'date', learningPaused:'bool', trainingCount:'count', routineKcal:'magnitude', routineSamples:'count',
+  mealHour:'hour', carbsG:'magnitude', proteinG:'magnitude', fatG:'magnitude', sugarsG:'magnitude',
+  estimatedMeals:'count', exerciseKcal:'magnitude', otherMl:'magnitude', otherHour:'hour',
+};
+export const morningEvidenceKeys = Object.keys(morningEvidence);
 const EVIDENCE_LIMIT = 1_000_000;
 const seoulDay = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -16,7 +23,7 @@ const shapes: Record<string, string> = {
   profile: 'heightCm:num goalKg:num goalDay:dayKey bedtime:text activityMinutes:int restDays:int[] restingKcal?:num',
   goal: 'id:uuid date:date profile:profile',
   nutrition: 'kcal?:num carbs?:num sugars?:num protein?:num fat?:num',
-  drink: 'id:uuid date:date kind:drinkKind ml:ml kcal?:drinkNutrient carbs?:drinkNutrient',
+  drink: 'id:uuid date:date kind:drinkKind ml:ml kcal?:drinkNutrient carbs?:drinkNutrient name?:text',
   ingredient: 'id:uuid name:text unit:text base:num amount:num nutrients:nutrition sprite:int',
   meal: 'id:uuid date:date name:text unit:text base:num amount:num nutrients:nutrition ingredients:ingredient[] sprite:int source:text',
   exercise: 'id:text name:text unit:text kcalPerUnit:num factor:num sprite:int',
@@ -24,7 +31,8 @@ const shapes: Record<string, string> = {
   health: 'fetchedAt:date source:text steps?:int distanceMeters?:num strideMeters?:num speedMetersPerSecond?:num activeKcal?:num restingKcal?:num weightKg?:num weightMeasuredAt?:date sleepStart?:date sleepEnd?:date workouts:text[]',
   challenge: 'exerciseID:text condition:text baseline:int best:int',
   quest: 'id:text name:text sprite:int amount:int target:int unit:text',
-  evidence: 'baselineKg?:magnitude lowerKg?:magnitude upperKg?:magnitude maeKg?:magnitude weeklyMeanKg?:magnitude dailyTrendKg?:signed adjustmentKg?:signed waterMl?:magnitude coffeeMl?:magnitude lateMl?:magnitude waterHour?:hour coffeeHour?:hour carbDeltaG?:signed fastHours?:magnitude overnightHours?:magnitude samples:count personalized:bool',
+  evidence: 'baselineKg?:magnitude lowerKg?:magnitude upperKg?:magnitude maeKg?:magnitude weeklyMeanKg?:magnitude dailyTrendKg?:signed adjustmentKg?:signed waterMl?:magnitude coffeeMl?:magnitude lateMl?:magnitude waterHour?:hour coffeeHour?:hour carbDeltaG?:signed fastHours?:magnitude overnightHours?:magnitude samples:count personalized:bool '
+    + Object.entries(morningEvidence).map(([key, kind]) => `${key}?:${kind}`).join(' '),
   forecast: 'date:date targetDay:dayKey predictedKg:num weightKg:num intakeKcal?:num basalKcal:num activityKcal?:num version:int model:text inputVersion:int complete:bool evidence?:evidence',
   history: 'id:uuid date:date reason:text detail:text quests:quest[] recordIDs:uuid[]',
   day: 'weightKg?:num measuredAt?:date meals:meal[] drinks?:drink[] sets:set[] health?:health slept:bool sleepAt?:date history:history[] challenges:challenge[] targetKg?:num forecast?:forecast inputVersion:int',
@@ -59,9 +67,20 @@ function check(kind: string, value: unknown, ids: DocumentIds): void {
         if (!key || key.length > 512 || ['accountId','account_id','__proto__','constructor','prototype'].includes(key)) invalid();
       }
       check(kind === 'days' ? 'day' : 'int', item, ids);
-      if (kind === 'days' && isRecord(item) && Array.isArray(item.drinks)) {
-        for (const drink of item.drinks) {
-          if (seoulDay.format(new Date(drink.date)) !== key) invalid();
+      if (kind === 'days' && isRecord(item)) {
+        if (Array.isArray(item.drinks)) {
+          for (const drink of item.drinks) {
+            if (seoulDay.format(new Date(drink.date)) !== key) invalid();
+          }
+        }
+        const f = item.forecast;
+        if (isRecord(f) && f.model === MORNING_FORECAST) {
+          const e = f.evidence;
+          // 09:00 KST is midnight UTC on the same target date.
+          const target = Date.parse(key) + 86_400_000;
+          if (seoulDay.format(new Date(f.date as string)) !== key || Date.parse(f.targetDay as string) !== target
+            || !isRecord(e) || typeof e.targetAt !== 'string' || Date.parse(e.targetAt) !== target
+            || /\.\d*[1-9]/.test(e.targetAt) || typeof e.learningPaused !== 'boolean') invalid();
         }
       }
     }
@@ -85,9 +104,15 @@ function check(kind: string, value: unknown, ids: DocumentIds): void {
     }
     if (kind === 'drink' && value.kind !== 'other'
       && [value.kcal, value.carbs].some(n => n != null && n !== 0)) invalid();
+    if (kind === 'drink' && typeof value.name === 'string') {
+      const name = value.name;
+      if (value.kind !== 'other' || !name || name !== name.trim() || /\p{Cc}/u.test(name)
+        || [...name].length > 80) invalid();
+    }
     if (kind === 'forecast' && isRecord(value.evidence)) {
-      const { lowerKg, upperKg, samples } = value.evidence;
-      if (value.model !== PERSONAL_TREND || (lowerKg == null) !== (upperKg == null)) invalid();
+      const { lowerKg, upperKg, samples, learningPaused, personalized } = value.evidence;
+      if ((value.model !== PERSONAL_TREND && value.model !== MORNING_FORECAST)
+        || (lowerKg == null) !== (upperKg == null) || (learningPaused && (value.complete || personalized))) invalid();
       if (typeof lowerKg === 'number' && typeof upperKg === 'number') {
         const predicted = value.predictedKg as number;
         if ((samples as number) < 7 || predicted < lowerKg || predicted > upperKg) invalid();

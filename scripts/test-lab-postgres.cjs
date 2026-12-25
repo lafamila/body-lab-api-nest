@@ -97,6 +97,32 @@ test('migration preserves legacy rows; create/update races and restore isolate a
       await state.write(owner, {revision:5, document}, 'member');
     }
 
+    for (const model of ['personal-trend-v2', 'morning-09-v3']) {
+      const evidence = model === 'morning-09-v3' ? {targetAt:'2026-12-24T09:00:00+09:00', learningPaused:true}
+        : {trainingCount:0};
+      const enhanced = withDay({forecast:{...forecast, model, version:model === 'morning-09-v3' ? 3 : 2,
+        evidence:{samples:0, personalized:false, ...evidence}}});
+      await state.write(model, {revision:0, document:enhanced}, 'member', true, true);
+      const eventCount = events.length;
+      await assert.rejects(state.write(model, {revision:1, document:untouched}, 'admin', true),
+        e => e.getStatus() === 409 && e.message.includes('morning-09-v3'));
+      assert.equal(events.length, eventCount);
+      assert.deepEqual(await state.read(model), {revision:1, document:enhanced});
+      await state.write(model, {revision:1, document:untouched}, 'member', true, true);
+    }
+
+    const unnamed = {...drink, kind:'other'};
+    const stripped = withDay({drinks:[unnamed]});
+    const named = withDay({drinks:[{...unnamed, name:'Barley tea'}]});
+    await state.write('named-only', {revision:0, document:named}, 'member', true, true);
+    const beforeStrippedPut = events.length;
+    await assert.rejects(state.write('named-only', {revision:1, document:stripped}, 'member', true),
+      e => e.getStatus() === 409 && e.message.includes('morning-09-v3'));
+    assert.equal(events.length, beforeStrippedPut);
+    assert.deepEqual(await state.read('named-only'), {revision:1, document:named});
+    await state.write('named-only', {revision:1, document:stripped}, 'member', true, true);
+    await state.write('named-only', {revision:2, document:stripped}, 'member', true);
+
     const exercise = id => ({id, name:id, unit:'min', kcalPerUnit:2, factor:1, sprite:1});
     const catalog = {...document, exercises:['pushup','knee','assisted','pullup','walk','uphill','stairs'].map(exercise)};
     const custom = {...catalog, exercises:[...catalog.exercises, exercise('custom')]};

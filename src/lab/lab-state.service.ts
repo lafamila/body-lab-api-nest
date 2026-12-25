@@ -1,9 +1,10 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { SyncService } from '../sync/sync.service';
-import { isRecord, LabDocument, validateDocument } from './lab-document';
+import { isRecord, LabDocument, MORNING_FORECAST, morningEvidenceKeys, PERSONAL_TREND, validateDocument } from './lab-document';
 
 export interface LabState { revision: number; document: LabDocument | null }
+type WriteSnapshot = {revision: number; exercises: {id: string}[]; upgrade_required: string | null};
 const standardExercises = ['pushup', 'knee', 'assisted', 'pullup', 'squat', 'walk', 'uphill', 'stairs'];
 
 @Injectable()
@@ -16,31 +17,48 @@ export class LabStateService {
     return result.rows[0] ?? { revision: 0, document: null };
   }
 
-  async write(accountId: string, input: unknown, permission = '', supportsTrend = false): Promise<LabState> {
+  async write(accountId: string, input: unknown, permission = '', supportsTrend = false, supportsMorning = false): Promise<LabState> {
     if (!isRecord(input) || Object.keys(input).some(k => !['revision', 'document'].includes(k))
       || typeof input.revision !== 'number' || !Number.isSafeInteger(input.revision)
       || input.revision < 0 || input.revision > 2147483646) {
       throw new BadRequestException('Expected revision and document');
     }
+    const query = this.db.query.bind(this.db);
+    const checkMorning = !supportsTrend || !supportsMorning;
+    const current = await this.snapshot(query, accountId, !supportsTrend, checkMorning);
+    if (current?.upgrade_required) throw new ConflictException('Client upgrade required: ' + current.upgrade_required);
+    if (input.revision !== (current?.revision ?? 0)) throw new ConflictException('Stale Lab revision; fetch current state');
     const document = validateDocument(input.document);
-    const saved = await this.save(this.db.query.bind(this.db), accountId, document, permission, input.revision, supportsTrend);
+    if (checkMorning && isRecord(document.days) && Object.values(document.days).some(day => {
+      if (!isRecord(day)) return false;
+      if (Array.isArray(day.drinks) && day.drinks.some(d => typeof d.name === 'string')) return true;
+      if (!isRecord(day.forecast)) return false;
+      const {model, evidence} = day.forecast;
+      return model === MORNING_FORECAST || (isRecord(evidence) && morningEvidenceKeys.some(key => Object.hasOwn(evidence, key)));
+    })) throw new ConflictException('Client upgrade required: ' + PERSONAL_TREND + ', ' + MORNING_FORECAST);
+    const saved = await this.save(query, accountId, document, permission, current);
     await this.notify(accountId);
     return saved;
   }
 
-  private async save(query: DatabaseService['query'], accountId: string, document: LabDocument, permission: string,
-    expected?: number, supportsTrend = false) {
-    const checkFeatures = expected !== undefined && !supportsTrend;
-    const current = (await query<{revision: number; exercises: {id: string}[]; upgrade_required: boolean}>(
+  private async snapshot(query: DatabaseService['query'], accountId: string, checkTrend: boolean, checkMorning: boolean) {
+    return (await query<WriteSnapshot>(
       `select revision, document->'exercises' as exercises,
-         case when $2::boolean then exists (
+         case when $3::boolean and exists (
+           select 1 from jsonb_each(document->'days') as d(key, day)
+           where day#>>'{forecast,model}' = $4 or (day#>'{forecast,evidence}') ?| $5::text[]
+              or day @? '$.drinks[*].name ? (@.type() == "string")'
+         ) then '${PERSONAL_TREND}, ${MORNING_FORECAST}'
+         when $2::boolean and exists (
            select 1 from jsonb_each(document->'days') as d(key, day)
            where jsonb_typeof(day->'drinks') = 'array' or jsonb_typeof(day#>'{forecast,evidence}') = 'object'
-         ) else false end as upgrade_required
-       from lab_states where account_id = $1`, [accountId, checkFeatures])).rows[0];
-    if (current?.upgrade_required) throw new ConflictException('Client upgrade required: personal-trend-v2');
+         ) then '${PERSONAL_TREND}' end as upgrade_required
+       from lab_states where account_id = $1`, [accountId, checkTrend, checkMorning, MORNING_FORECAST, morningEvidenceKeys])).rows[0];
+  }
+
+  private async save(query: DatabaseService['query'], accountId: string, document: LabDocument, permission: string,
+    current: WriteSnapshot | undefined) {
     const revision = current?.revision ?? 0;
-    if (expected !== undefined && expected !== revision) throw new ConflictException('Stale Lab revision; fetch current state');
     if (!['admin', 'superadmin'].includes(permission.toLowerCase())) {
       const allowed = new Set(standardExercises);
       for (const {id} of current?.exercises ?? []) allowed.add(id);
@@ -64,7 +82,7 @@ export class LabStateService {
   }
 
   async restore(query: DatabaseService['query'], accountId: string, document: LabDocument, permission = '') {
-    await this.save(query, accountId, document, permission);
+    await this.save(query, accountId, document, permission, await this.snapshot(query, accountId, false, false));
   }
 
   notify(accountId: string) {

@@ -85,7 +85,7 @@ describe('Health e2e', () => {
     const query = jest.spyOn(app.get(DatabaseService), 'query').mockImplementation(async (sql, params) => {
       expect(params![0]).toBe(accountId);
       if (sql.includes('select revision')) {
-        return {rows:[{revision:4, exercises:[], upgrade_required:params![1]}]} as never;
+        return {rows:[{revision:4, exercises:[], upgrade_required:params![1] ? 'personal-trend-v2' : null}]} as never;
       }
       expect(params).toEqual([accountId, document, 4]);
       return {rows:[{revision:5, document}]} as never;
@@ -105,6 +105,44 @@ describe('Health e2e', () => {
     } finally {
       session.mockRestore();
       query.mockRestore();
+    }
+  });
+
+  it('blocks a v2 writer even after it downloads and decodes a v3 forecast', async () => {
+    const accountId = 'morning-fixture';
+    const session = jest.spyOn(app.get(BodyLabSessionService), 'requireSession').mockResolvedValue({
+      account:{accountId, permission:'member', claims:{}},
+    } as never);
+    const day = {meals:[], history:[], sets:[], challenges:[], slept:false, inputVersion:1};
+    const forecast = {date:'2026-12-22T17:00:00Z', targetDay:'2026-12-24', version:3, model:'morning-09-v3',
+      predictedKg:70, weightKg:70, basalKcal:1500, complete:false, inputVersion:1};
+    const oldEvidence = {samples:0, personalized:false};
+    const oldDoc = {schemaVersion:1, goals:[], favorites:[], exercises:[], bests:{}, basalFactor:1, calibrations:[],
+      days:{'2026-12-23':{...day, forecast:{...forecast, evidence:oldEvidence}}}};
+    const document = {...oldDoc, days:{'2026-12-23':{...day, forecast:{...forecast,
+      evidence:{...oldEvidence, targetAt:'2026-12-24T00:00:00Z', learningPaused:true}}}}};
+    const required = 'personal-trend-v2, morning-09-v3';
+    const query = jest.spyOn(app.get(DatabaseService), 'query').mockImplementation(async (sql, params) => {
+      expect(params![0]).toBe(accountId);
+      if (sql.includes('exercises')) return {rows:[{revision:6, exercises:[], upgrade_required:params![2] ? required : null}]} as never;
+      if (sql.startsWith('select')) return {rows:[{revision:6, document}]} as never;
+      expect(params).toEqual([accountId, document, 6]);
+      return {rows:[{revision:7, document}]} as never;
+    });
+    const put = (features:string) => request(app.getHttpServer()).put('/lab/state')
+      .set('X-Body-Lab-Session', 'test-session').set('X-Body-Lab-Features', features);
+    try {
+      await request(app.getHttpServer()).get('/lab/state').set('X-Body-Lab-Session', 'test-session')
+        .expect(200, {revision:6, document});
+      for (const features of ['', 'personal-trend-v2', 'morning-09-v3', 'personal-trend-v2, morning-09-v30']) {
+        await put(features).send({revision:6, document:oldDoc}).expect(409)
+          .expect(({body}) => expect(body.message).toContain('upgrade required'));
+      }
+      await put(required).send({revision:6, document:oldDoc}).expect(400);
+      await put(required).send({revision:6, document}).expect(200, {revision:7, document});
+    } finally {
+      query.mockRestore();
+      session.mockRestore();
     }
   });
 

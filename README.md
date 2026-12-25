@@ -136,7 +136,10 @@ Use `node --test scripts/test-retired-meals.cjs` for an isolated regression chec
   `id`, an ISO `date` on that Asia/Seoul day, `kind`, integer `ml`
   (1 to 10,000), and optional total `kcal` and `carbs` (grams). Plain
   `water` and black `coffee` allow only absent, null or zero nutrients;
-  `other` allows either total independently (finite, 0 to 100,000).
+  `other` allows either total independently (finite, 0 to 100,000) and an
+  optional `name` of 1 to 80 Unicode code points. Send the name already trimmed;
+  blank names, control characters and a case-insensitive `data:` prefix are
+  rejected. Use no name (omitted or null) for water or coffee.
   This array is separate from the legacy backup collection `data.drinks`.
 
   A `personal-trend-v2` forecast can carry `evidence`. Only `samples`
@@ -158,13 +161,32 @@ Use `node --test scripts/test-retired-meals.cjs` for an isolated regression chec
   caloric intake to the next measurement assuming no further intake. The API
   stores these client calculations without recomputing them.
 
-  Send `X-Body-Lab-Features: personal-trend-v2` on state PUT. Once the stored
-  document has a drinks array (even empty) or forecast evidence, PUT without
-  that feature returns **409 "Client upgrade required"**; upgrade the client
-  rather than retrying with a stripped document. Old clients can still edit
-  documents without those values. Explicit full v2 restore can replace
+  A `morning-09-v3` forecast requires evidence with the same `samples` and
+  `personalized` fields, plus `targetAt` and a boolean `learningPaused`.
+  Its issue timestamp must fall on the enclosing Seoul day. Both `targetDay`
+  and the instant `targetAt` must designate the **next** calendar day at
+  09:00:00 KST (00:00:00 UTC). A paused forecast cannot be complete or
+  personalized. Optional counts are `trainingCount`, `routineSamples`, and
+  `estimatedMeals`; optional nonnegative totals are `routineKcal`, `exerciseKcal`,
+  `carbsG`, `proteinG`, `fatG`, and `sugarsG`. All use the evidence limit above.
+  `otherMl` is the optional total volume of other drinks (0 to 1,000,000 mL);
+  `otherHour` and `mealHour` are optional Seoul hours in [0, 24).
+  These fields require no new user input.
+  V1/v2 snapshots without these fields remain valid; the native document and
+  backup format versions do not change.
+
+  Send `X-Body-Lab-Features: personal-trend-v2, morning-09-v3` on state PUT.
+  A stored drinks array (even empty) or evidence object requires the v2 token.
+  A stored or incoming named drink (even without a weight or forecast),
+  v3 forecast, or any new evidence key even on a v2
+  forecast, requires **both** tokens. For incompatible writes the server
+  returns **409 "Client upgrade required"**; upgrade rather than stripping
+  data or retrying. GET still returns the complete document. Older headers
+  remain valid on compatible documents. Explicit full v2 restore can replace
   enhanced state without this header. This is a compatibility flag, not a
   credential: session, account, exercise permissions and revision checks remain.
+  Upgrade all API writers before enabling v3 clients. After storing v3 data,
+  do not route writes to an older API binary: it lacks the v3 downgrade guard.
 
   Every permitted account can use `pushup`, `knee`, `assisted`, `pullup`,
   `squat`, `walk`, `uphill`, and `stairs`. Walking remains valid for historical

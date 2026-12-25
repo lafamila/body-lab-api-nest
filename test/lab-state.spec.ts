@@ -10,16 +10,58 @@ const drink = {id:'4CC9E54C-1696-4E42-ACBB-B1449CFB0FA7', date:'2026-12-22T15:00
 const dayDoc = (patch: object) => ({...document, days:{'2026-12-23':{...day, ...patch}}});
 const trend = {date:meal.date, targetDay:'2026-12-24', predictedKg:72, weightKg:72, basalKcal:1500,
   version:2, model:'personal-trend-v2', inputVersion:1, complete:false};
+const morning = {...trend, model:'morning-09-v3', version:3};
+const morningEvidence = {samples:0, personalized:false, targetAt:'2026-12-24T09:00:00+09:00', learningPaused:false};
 
 describe('Lab state wire contract', () => {
+  it.each([
+    ['2028-02-28', '2028-02-29'], ['2028-02-29', '2028-03-01'], ['2026-12-31', '2027-01-01'],
+  ])('preserves the target instant across calendar boundaries: %s to %s', (source, targetDay) => {
+    const evidence = {...morningEvidence, learningPaused:true, targetAt:targetDay + 'T00:00:00.000Z',
+      trainingCount:0, routineKcal:null, routineSamples:12, mealHour:23.9, carbsG:50, proteinG:30.5, fatG:20,
+      sugarsG:12, estimatedMeals:1, exerciseKcal:0, otherMl:300, otherHour:12.75};
+    const forecast = {...morning, date:source + 'T23:59:59+09:00', targetDay, evidence};
+    const input = {...document, days:{[source]:{...day, forecast}}};
+    expect(validateDocument(structuredClone(input))).toEqual(input);
+  });
+  it.each([{targetAt:undefined}, {targetAt:null}, {targetAt:'2026-12-23T09:00:00+09:00'},
+    {targetAt:'2026-12-24T08:59:59+09:00'}, {targetAt:'2026-12-24T09:00:00.000001+09:00'},
+    {learningPaused:undefined}, {learningPaused:null}, {learningPaused:'true'}, {learningPaused:true, personalized:true},
+    {trainingCount:0.5}, {routineSamples:-1}, {routineKcal:1_000_001}, {mealHour:24}, {mealHour:-1}, {carbsG:-1},
+    {otherMl:-1}, {otherMl:1_000_001}, {otherHour:24}, {otherHour:-1},
+    {proteinG:'30'}, {fatG:Infinity}, {sugarsG:-1}, {estimatedMeals:2.5}, {exerciseKcal:-1}])(
+    'rejects invalid v3 evidence %j', patch => {
+      expect(() => validateDocument(dayDoc({forecast:{...morning, evidence:{...morningEvidence, ...patch}}})))
+        .toThrow(BadRequestException);
+    });
+  it.each([{evidence:null}, {evidence:undefined}, {date:'2026-12-23T15:00:00Z'}, {targetDay:'2026-12-25'},
+    {complete:true, evidence:{...morningEvidence, learningPaused:true}}])('rejects inconsistent v3 forecast %j', patch => {
+    expect(() => validateDocument(dayDoc({forecast:{...morning, evidence:morningEvidence, ...patch}})))
+      .toThrow(BadRequestException);
+  });
+  it.each([{forecast:{...morning, evidence:morningEvidence}}, {drinks:[{...drink, name:'Barley tea'}]}])
+  ('requires both exact capabilities for newly submitted v3 data: %j', async patch => {
+    const input = {revision:0, document:dayDoc(patch)};
+    const db = {query:jest.fn().mockResolvedValue({rows:[]})};
+    const publish = jest.fn();
+    const state = new LabStateService(db as never, {publish} as never);
+    for (const [trendToken, morningToken] of [[false,false], [true,false], [false,true]]) {
+      await expect(state.write('a', input, 'member', trendToken, morningToken)).rejects.toThrow(ConflictException);
+    }
+    expect(db.query).toHaveBeenCalledTimes(3);
+    expect(publish).not.toHaveBeenCalled();
+  });
   it.each([{}, {kcal:0}, {carbs:12}, {kcal:100000, carbs:100000}, {ml:10000, kind:'water', kcal:null},
-    {kind:'coffee', kcal:0, carbs:0}, {date:'2026-12-23T23:59:59.999+09:00'}])(
+    {kind:'coffee', kcal:0, carbs:0}, {date:'2026-12-23T23:59:59.999+09:00'}, {name:'Barley tea'},
+    {name:'\u{20000}'.repeat(80)}, {name:null}])(
     'preserves a drink with independently optional totals: %j', patch => {
       const input = dayDoc({drinks:[{...drink, ...patch}]});
       expect(validateDocument(structuredClone(input))).toEqual(input);
     });
   it.each([{ml:0}, {ml:10001}, {ml:20.5}, {ml:'200'}, {kcal:-1}, {carbs:Infinity}, {kcal:100001},
     {kind:'milk'}, {kind:'water', carbs:1}, {kind:'coffee', kcal:1}, {id:'not-a-uuid'}, {accountId:'other'},
+    {kind:'coffee', name:'Espresso'}, {kind:'water', name:'Still'}, {name:''}, {name:'  '}, {name:' Tea'}, {name:'Tea\u3000'},
+    {name:'Barley\ntea'}, {name:'Te\u0085a'}, {name:'DaTa:text/plain,tea'}, {name:'\u{20000}'.repeat(81)}, {name:17},
     {date:'2026-12-22T14:59:59Z'}, {date:'2026-12-23T24:00:00+14:00'}, {date:'bad'}, {date:Infinity}])(
     'rejects invalid drink %j', patch => {
       expect(() => validateDocument(dayDoc({drinks:[{...drink, ...patch}]}))).toThrow(BadRequestException);
@@ -46,6 +88,7 @@ describe('Lab state wire contract', () => {
     expect(validateDocument(structuredClone(input))).toEqual(input);
   });
   it.each([{samples:undefined}, {personalized:null}, {samples:-1}, {samples:0.5}, {personalized:'false'},
+    {learningPaused:true, personalized:true},
     {waterHour:24}, {coffeeHour:-1}, {dailyTrendKg:NaN}, {maeKg:-1}, {coffeeMl:-1}, {waterMl:-1}, {lateMl:-1}, {baselineKg:-1},
     {weeklyMeanKg:-1}, {fastHours:-1}, {overnightHours:-1}, {adjustmentKg:-Infinity},
     {samples:7, lowerKg:72, upperKg:70}, {samples:6, lowerKg:70, upperKg:73}, {samples:7, upperKg:73},

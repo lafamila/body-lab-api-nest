@@ -5,7 +5,8 @@ describe('ExportImportService', () => {
   const transaction = { transaction: (run: (q: unknown) => unknown) => run(jest.fn()) };
   const document = { schemaVersion: 1, goals: [], days: {}, favorites: [], exercises: [], bests: {}, basalFactor: 1, calibrations: [] };
   const state = { read: jest.fn(), restore: jest.fn(), notify: jest.fn() };
-  it('exports and imports account-scoped data without payload account ownership', async () => {
+  it.each(['personal-trend-v2', 'morning-09-v3'])('exports and imports account-scoped data with %s', async model => {
+    jest.clearAllMocks();
     const logs = {
       list: jest.fn(async (resource: string) => [{ clientEventId: `${resource}-1` }]),
       replaceAll: jest.fn(async (_resource: string, _accountId: string, rows: unknown[]) => rows),
@@ -31,9 +32,13 @@ describe('ExportImportService', () => {
     const date = '2026-12-22T15:00:00Z';
     const native = {...document, days:{'2026-12-23':{
       meals:[], history:[], sets:[], challenges:[], slept:false, inputVersion:1,
-      drinks:[{id:'01df46b0-8d57-4015-87a2-8c389101d126', date, kind:'other', ml:300, carbs:10}],
-      forecast:{date, targetDay:'2026-12-24', predictedKg:70, weightKg:70, basalKcal:1500, version:2,
-        model:'personal-trend-v2', inputVersion:1, complete:false, evidence:{samples:0, personalized:false, fastHours:12}},
+      drinks:[{id:'01df46b0-8d57-4015-87a2-8c389101d126', date, kind:'other', ml:300, carbs:10,
+        ...(model === 'morning-09-v3' ? {name:'Barley tea'} : {})}],
+      forecast:{date, targetDay:'2026-12-24', predictedKg:70, weightKg:70, basalKcal:1500,
+        version:model === 'morning-09-v3' ? 3 : 2, model, inputVersion:1, complete:false,
+        evidence:{samples:0, personalized:false, fastHours:12, ...(model === 'morning-09-v3' ? {
+          targetAt:'2026-12-24T09:00:00+09:00', learningPaused:true, mealHour:10.25, routineSamples:0,
+          otherMl:300, otherHour:0} : {})}},
     }}};
     state.read.mockResolvedValue({ revision: 20, document:native });
     const backup = await service.export('account-1');
@@ -41,6 +46,11 @@ describe('ExportImportService', () => {
     await service.import('account-2', JSON.parse(JSON.stringify(backup)), 'member');
     expect(state.restore).toHaveBeenCalledWith(expect.any(Function), 'account-2', native, 'member');
     expect(state.notify).toHaveBeenCalledWith('account-2');
+    if (model === 'morning-09-v3') {
+      native.days['2026-12-23'].forecast.complete = true;
+      await expect(service.import('account-2', backup)).rejects.toThrow(BadRequestException);
+      expect(state.restore).toHaveBeenCalledTimes(1);
+    }
   });
 
   it('normalizes sugar-only favorite and ingredient labels on v2 restore and rejects inconsistent totals', async () => {

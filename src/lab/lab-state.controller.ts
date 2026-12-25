@@ -3,7 +3,7 @@ import { AuthAccountParam } from '../auth/auth-account.decorator';
 import { AuthAccount } from '../auth/auth.types';
 import { BodyLabSessionGuard } from '../auth/body-lab-session.guard';
 import { LabStateService } from './lab-state.service';
-import { PERSONAL_TREND } from './lab-document';
+import { MORNING_FORECAST, PERSONAL_TREND } from './lab-document';
 
 @UseGuards(BodyLabSessionGuard)
 @Controller('lab/state')
@@ -18,7 +18,7 @@ export class LabStateController {
   @Header('Cache-Control', 'no-store')
   write(@AuthAccountParam() account: AuthAccount, @Body() input: unknown,
     @Headers('x-body-lab-features') features?: string) {
-    const supportsTrend = features?.split(',').some(token => token.trim() === PERSONAL_TREND) ?? false;
-    return this.state.write(account.accountId, input, account.permission, supportsTrend);
+    const tokens = new Set(features?.split(',').map(token => token.trim()));
+    return this.state.write(account.accountId, input, account.permission, tokens.has(PERSONAL_TREND), tokens.has(MORNING_FORECAST));
   }
 }
