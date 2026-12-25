@@ -132,6 +132,40 @@ Use `node --test scripts/test-retired-meals.cjs` for an isolated regression chec
   If sugars are known and carbs are omitted or null, the API stores carbs equal
   to sugars, including zero. PUT and v2 restore apply the same rules; old
   documents without sugars need no migration.
+  A day's optional `drinks` array holds records with a document-unique UUID
+  `id`, an ISO `date` on that Asia/Seoul day, `kind`, integer `ml`
+  (1 to 10,000), and optional total `kcal` and `carbs` (grams). Plain
+  `water` and black `coffee` allow only absent, null or zero nutrients;
+  `other` allows either total independently (finite, 0 to 100,000).
+  This array is separate from the legacy backup collection `data.drinks`.
+
+  A `personal-trend-v2` forecast can carry `evidence`. Only `samples`
+  (nonnegative integer count of paired v2 next-day forecasts) and
+  `personalized` (boolean) are required when evidence is present. Optional
+  numbers include `baselineKg`, `weeklyMeanKg` (last seven days of measured
+  weights), `dailyTrendKg` (robust kg/day), `adjustmentKg` (learned correction),
+  `maeKg`, and `lowerKg` / `upperKg` (empirical 80% interval from absolute
+  historical errors, available from seven samples). Supply both interval
+  endpoints or neither; the closed interval must contain `predictedKg`.
+  Each numeric evidence field, including the sample count, has a maximum
+  absolute value of 1,000,000. Only the trend, adjustment and carb delta may
+  be negative. `waterMl` and `coffeeMl`
+  are plain drink totals; `waterHour` and `coffeeHour` are volume-weighted
+  Seoul hours in [0, 24), omitted without a matching drink.
+  `lateMl` includes **all** fluid consumed in the last
+  four hours before bedtime. `carbDeltaG` is signed, `fastHours` is the
+  actual fast before first intake, and `overnightHours` is the time from last
+  caloric intake to the next measurement assuming no further intake. The API
+  stores these client calculations without recomputing them.
+
+  Send `X-Body-Lab-Features: personal-trend-v2` on state PUT. Once the stored
+  document has a drinks array (even empty) or forecast evidence, PUT without
+  that feature returns **409 "Client upgrade required"**; upgrade the client
+  rather than retrying with a stripped document. Old clients can still edit
+  documents without those values. Explicit full v2 restore can replace
+  enhanced state without this header. This is a compatibility flag, not a
+  credential: session, account, exercise permissions and revision checks remain.
+
   Every permitted account can use `pushup`, `knee`, `assisted`, `pullup`,
   `squat`, `walk`, `uphill`, and `stairs`. Walking remains valid for historical
   records and HealthKit imports.

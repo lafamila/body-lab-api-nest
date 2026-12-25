@@ -28,11 +28,18 @@ describe('ExportImportService', () => {
     expect(imported.imported.predictions).toBe(1);
     expect(exported.data['daily-checkins']).toBeUndefined();
     expect(sync.publish).toHaveBeenCalledWith('account-2', 'export-import', 'imported', expect.any(Object));
-    state.read.mockResolvedValue({ revision: 20, document });
+    const date = '2026-12-22T15:00:00Z';
+    const native = {...document, days:{'2026-12-23':{
+      meals:[], history:[], sets:[], challenges:[], slept:false, inputVersion:1,
+      drinks:[{id:'01df46b0-8d57-4015-87a2-8c389101d126', date, kind:'other', ml:300, carbs:10}],
+      forecast:{date, targetDay:'2026-12-24', predictedKg:70, weightKg:70, basalKcal:1500, version:2,
+        model:'personal-trend-v2', inputVersion:1, complete:false, evidence:{samples:0, personalized:false, fastHours:12}},
+    }}};
+    state.read.mockResolvedValue({ revision: 20, document:native });
     const backup = await service.export('account-1');
-    expect(backup).toMatchObject({schemaVersion: 2, data: {labDocument: document}});
-    await service.import('account-2', backup, 'admin');
-    expect(state.restore).toHaveBeenCalledWith(expect.any(Function), 'account-2', document, 'admin');
+    expect(backup).toMatchObject({schemaVersion: 2, data: {labDocument:native}});
+    await service.import('account-2', JSON.parse(JSON.stringify(backup)), 'member');
+    expect(state.restore).toHaveBeenCalledWith(expect.any(Function), 'account-2', native, 'member');
     expect(state.notify).toHaveBeenCalledWith('account-2');
   });
 

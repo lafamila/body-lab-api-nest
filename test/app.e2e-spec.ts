@@ -73,6 +73,39 @@ describe('Health e2e', () => {
       await request(app.getHttpServer())[method]('/lab/state').expect(401);
       await request(app.getHttpServer())[method]('/lab/state').set('X-Body-Lab-Session', 'unknown-fixture').expect(401);
     }
+    await request(app.getHttpServer()).put('/lab/state').set('X-Body-Lab-Features', 'personal-trend-v2').expect(401);
+  });
+
+  it('requires an exact feature token for protected state, without granting exercise privileges', async () => {
+    const accountId = 'scoped-member';
+    const session = jest.spyOn(app.get(BodyLabSessionService), 'requireSession').mockResolvedValue({
+      account:{accountId, permission:'member', claims:{}},
+    } as never);
+    const document = {schemaVersion:1, goals:[], days:{}, favorites:[], exercises:[], bests:{}, basalFactor:1, calibrations:[]};
+    const query = jest.spyOn(app.get(DatabaseService), 'query').mockImplementation(async (sql, params) => {
+      expect(params![0]).toBe(accountId);
+      if (sql.includes('select revision')) {
+        return {rows:[{revision:4, exercises:[], upgrade_required:params![1]}]} as never;
+      }
+      expect(params).toEqual([accountId, document, 4]);
+      return {rows:[{revision:5, document}]} as never;
+    });
+    const put = () => request(app.getHttpServer()).put('/lab/state').set('X-Body-Lab-Session', 'test-session');
+    try {
+      for (const feature of ['', 'personal-trend-v20']) {
+        await put().set('X-Body-Lab-Features', feature).send({revision:4, document}).expect(409)
+          .expect(({body}) => expect(body.message).toContain('upgrade required'));
+      }
+      expect(query).toHaveBeenCalledTimes(2);
+      const custom = {id:'custom', name:'Test', unit:'min', factor:1, kcalPerUnit:1, sprite:1};
+      await put().set('X-Body-Lab-Features', 'personal-trend-v2')
+        .send({revision:4, document:{...document, exercises:[custom]}}).expect(403);
+      await put().set('X-Body-Lab-Features', 'other, personal-trend-v2')
+        .send({revision:4, document}).expect(200, {revision:5, document});
+    } finally {
+      session.mockRestore();
+      query.mockRestore();
+    }
   });
 
   it('accepts a large Lab body up to the guard while keeping legacy JSON limits', async () => {

@@ -67,6 +67,36 @@ test('migration preserves legacy rows; create/update races and restore isolate a
     assert.equal((await state.read('b')).revision, 3);
     assert.deepEqual(await state.read('a'), before);
 
+    // Exercise the actual JSONB feature predicate and revision-bound writes.
+    const dayKey = '2026-12-23';
+    const day = {meals:[], history:[], sets:[], challenges:[], slept:false, inputVersion:1};
+    const date = '2026-12-22T15:00:00Z';
+    const drink = {id:'01df46b0-8d57-4015-87a2-8c389101d126', date, kind:'coffee', ml:180};
+    const forecast = {date, targetDay:'2026-12-24', predictedKg:70, weightKg:70, basalKcal:1500,
+      version:2, model:'personal-trend-v2', inputVersion:1, complete:false};
+    const withDay = patch => ({...document, days:{[dayKey]:{...day, ...patch}}});
+    const untouched = withDay({drinks:null, forecast:{...forecast, evidence:null}});
+    for (const [i, patch] of [{drinks:[]}, {drinks:[drink]}, {forecast:{...forecast,
+      evidence:{samples:0, personalized:false, waterMl:0}}}].entries()) {
+      const owner = 'trend-' + i;
+      await state.write(owner, {revision:0, document:untouched}, 'member');
+      const oldBackup = await backup.export(owner);
+      const enhanced = withDay(patch);
+      await state.write(owner, {revision:1, document:enhanced}, 'member');
+      const savedBackup = await backup.export(owner);
+      const eventCount = events.length;
+      await assert.rejects(state.write(owner, {revision:2, document:untouched}, 'admin'),
+        e => e.getStatus() === 409 && e.message.includes('upgrade required'));
+      assert.equal(events.length, eventCount);
+      assert.deepEqual(await state.read(owner), {revision:2, document:enhanced});
+      await backup.import(owner, oldBackup, 'member');
+      assert.deepEqual(await state.read(owner), {revision:3, document:untouched});
+      await backup.import(owner, savedBackup, 'member');
+      assert.deepEqual(await state.read(owner), {revision:4, document:enhanced});
+      await state.write(owner, {revision:4, document:untouched}, 'member', true);
+      await state.write(owner, {revision:5, document}, 'member');
+    }
+
     const exercise = id => ({id, name:id, unit:'min', kcalPerUnit:2, factor:1, sprite:1});
     const catalog = {...document, exercises:['pushup','knee','assisted','pullup','walk','uphill','stairs'].map(exercise)};
     const custom = {...catalog, exercises:[...catalog.exercises, exercise('custom')]};
